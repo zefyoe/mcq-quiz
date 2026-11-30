@@ -19,7 +19,11 @@
       <p class="closure-moving">Nous déménageons vers un nouveau lieu.</p>
       <p class="closure-copy">Nous reviendrons vers vous prochainement pour vous communiquer la nouvelle adresse et la date de reprise des consultations.</p>
       <div class="booking-notice"><span aria-hidden="true"></span>La prise de rendez-vous est suspendue.</div>
+      {% if appointment_phone %}
+      <p class="closure-contact">Renseignements : <a href="{{ appointment_phone_uri }}">{{ appointment_phone }}</a></p>
+      {% else %}
       <p class="closure-contact">Renseignements : <a href="tel:+32456652189">+32 456 65 21 89</a></p>
+      {% endif %}
       <p class="closure-contact">Pour toute question : <a href="mailto:rdv@bymed.be">rdv@bymed.be</a></p>
       <p class="thanks">Merci pour votre patience, votre confiance et votre compréhension.</p>
     </section>

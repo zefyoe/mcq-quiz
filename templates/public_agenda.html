@@ -39,7 +39,14 @@
 {% endfor %}</tr></tfoot>{% endif %}</table>
 </div>{% else %}<div class="agenda-empty-week">Aucune consultation prévue cette semaine. Choisissez une autre date.</div>{% endif %}<p class="agenda-privacy-note">{{ icon('shield',14) }} Vos informations restent confidentielles.</p></section>
 <aside class="agenda-availability" id="availability-panel" aria-labelledby="availability-title">
-  <section class="agenda-practice-card" id="practice-details">{{ icon('pin',20) }}<div><h2>Votre lieu de rendez-vous</h2><address>{{ practice_address }}</address></div></section>
+  <section class="agenda-practice-card" id="practice-details">
+    {{ icon('pin',20) }}
+    <div>
+      <h2>Votre lieu de rendez-vous</h2>
+      <address>{{ practice_address }}</address>
+      {% if appointment_phone %}<a class="agenda-practice-phone" href="{{ appointment_phone_uri }}" aria-label="Rendez-vous par téléphone au {{ appointment_phone }}">{{ icon('phone',15) }}{{ appointment_phone }}</a>{% endif %}
+    </div>
+  </section>
   <section class="agenda-availability-card">
     <div class="agenda-panel-icon">{{ icon('clock',22) }}</div>
     <p class="appointment-eyebrow">EN QUELQUES CLICS</p><h2 id="availability-title">Choisissez une disponibilité</h2><p class="agenda-panel-description">Les prochains horaires de cette semaine.</p>

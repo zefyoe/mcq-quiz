@@ -47,8 +47,11 @@ try:
     assert "2027" not in page.text and "Gaillait" not in page.text and "Pavillon" not in page.text
     assert "data-slot=" not in page.text and "<form" not in page.text
     assert "PATIENT ARCHIVE" not in page.text and page.headers["Cache-Control"]=="private, no-store"
+    booking_phone = "tel:+32469155653"
+    assert (booking_phone in page.text) == wirc
     if not wirc:
         assert "wirc.be" not in page.text.lower() and "Woluwe" not in page.text and "Location" not in page.headers
+        assert "tel:+32456652189" in page.text
     for route in ("/agenda/hold","/agenda/draft","/agenda/book"):
         response=public.post(route,base_url=base,data={"slot_start":day.isoformat(),"patient_name":"STALE FORM"})
         assert response.status_code==423 and response.json["ok"] is False
@@ -61,7 +64,8 @@ try:
     assert internal.status_code==200 and "Agenda interne" in internal.text
     if wirc:
         assert "WIRC" in internal.text and "PATIENT ARCHIVE" not in internal.text
-        assert PRACTICE_NAME in public.get("/login",base_url=base).text
+        login_page = public.get("/login",base_url=base)
+        assert PRACTICE_NAME in login_page.text and booking_phone in login_page.text
         for route in ("/anatomy","/core","/register","/admin/database","/admin/users","/admin/payments"):
             assert admin.get(route,base_url=base).status_code==404,route
         assert public.get("/",base_url=base).headers["Location"]=="/agenda"
@@ -80,6 +84,8 @@ try:
         confirmation=PdfReader(io.BytesIO(create_appointment_confirmation_pdf(patient_name="PATIENT FICTIF WIRC",starts_at=day,
             examination="Examen fictif",practice_address="Adresse fictive WIRC")))
         assert "WIRC" in confirmation.pages[0].extract_text() and confirmation.metadata.author==PRACTICE_NAME
+        assert "0469 15 56 53" in confirmation.pages[0].extract_text()
+        assert confirmation.pages[0]["/Annots"][0].get_object()["/A"]["/URI"] == booking_phone
         # WIRC opens Thursday mornings with ten-minute visits.
         thursday=(day+timedelta(days=2)).replace(hour=8,minute=0)
         with app.app_context():
@@ -150,6 +156,7 @@ try:
 
         opened=public.get(week_url,base_url=base)
         assert opened.status_code==200 and 'Choisissez une disponibilité' in opened.text
+        assert opened.text.count(f'href="{booking_phone}"') == 2
         assert re.findall(r'data-slot="([^"]+)"',opened.text)==[
             thursday.isoformat(timespec="minutes"),(thursday+timedelta(minutes=10)).isoformat(timespec="minutes")]
         assert 'Adresse fictive WIRC' in opened.text and '18:30' not in opened.text

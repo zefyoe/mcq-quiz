@@ -10,7 +10,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph
-from practice_settings import PRACTICE_NAME, PRACTICE_SHORT_NAME
+from practice_settings import APPOINTMENT_PHONE, APPOINTMENT_PHONE_URI, PRACTICE_NAME, PRACTICE_SHORT_NAME
 
 
 NAVY = colors.HexColor("#172b49")
@@ -98,8 +98,15 @@ def create_appointment_confirmation_pdf(
               margin, y - 22, width - 2 * margin, size=10, leading=15, color=MUTED)
     page.setStrokeColor(colors.HexColor("#dbe5ef"))
     page.line(margin, 83, width - margin, 83)
-    paragraph("Veuillez présenter cette confirmation lors de votre rendez-vous.",
-              margin, 69, width - 2 * margin, size=9, leading=13, color=MUTED)
+    footer_bottom = paragraph("Veuillez présenter cette confirmation lors de votre rendez-vous.",
+                              margin, 69, width - 2 * margin, size=9, leading=13, color=MUTED)
+    if APPOINTMENT_PHONE:
+        contact = f"Rendez-vous par téléphone : {APPOINTMENT_PHONE}"
+        contact_top = footer_bottom - 5
+        contact_bottom = paragraph(contact, margin, contact_top, width - 2 * margin,
+                                   size=10, leading=14, color=BLUE, bold=True)
+        contact_width = page.stringWidth(contact, "Helvetica-Bold", 10)
+        page.linkURL(APPOINTMENT_PHONE_URI, (margin, contact_bottom, margin + contact_width, contact_top))
     page.showPage()
     page.save()
     return output.getvalue()

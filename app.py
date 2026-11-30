@@ -69,7 +69,7 @@ from models import (
     AppointmentBookingSettings, AppointmentMoveReceipt, AppointmentTrash,
     BookingAlert, BookingAlertSettings, GoogleCalendarConnection, GoogleCalendarEvent,
 )
-from practice_settings import (AGENDA_ONLY, PRACTICE_NAME, PRACTICE_SHORT_NAME,
+from practice_settings import (AGENDA_ONLY, APPOINTMENT_PHONE, APPOINTMENT_PHONE_URI, PRACTICE_NAME, PRACTICE_SHORT_NAME,
     PRACTICE_ENGLISH_NAME, PUBLIC_CLOSURE_MESSAGE, PUBLIC_BOOKING_ENABLED, BOOKING_START_DATE, practice_address)
 from inami_ultrasound_catalog import INTERNAL_INAMI_CHOICES, INTERNAL_INAMI_CODES
 from report_mail import ReportMailError, report_mail_configured, send_report_pdf
@@ -670,6 +670,8 @@ def inject_language_helpers():
         "practice_short_name": PRACTICE_SHORT_NAME,
         "practice_english_name": PRACTICE_ENGLISH_NAME,
         "practice_address": practice_address(),
+        "appointment_phone": APPOINTMENT_PHONE,
+        "appointment_phone_uri": APPOINTMENT_PHONE_URI,
         "booking_start_date": BOOKING_START_DATE,
         "agenda_app_asset_version": os.stat(os.path.join(app.static_folder, 'agenda_app.css')).st_mtime_ns,
         "invoice_asset_version": max(os.stat(os.path.join(app.static_folder,name)).st_mtime_ns for name in ('internal_invoices.js','internal_invoices.css')),

@@ -63,6 +63,9 @@
             {% if not google_oauth_ready %}<p style="font-size:12px;color:#60718a">Connexion Google en attente de configuration.</p>{% endif %}
           </form>
 
+          {% if appointment_phone %}
+          <p class="login-appointment-phone">Rendez-vous par téléphone <a href="{{ appointment_phone_uri }}">{{ appointment_phone }}</a></p>
+          {% endif %}
           {% if not agenda_only %}<p style="margin-top:18px; text-align:center; font-size:14px;">
             {{ l10n("Heb je nog geen account?", "Don't have an account?", "Vous n’avez pas encore de compte ?") }}
             <a href="{{ url_for('register') }}" style="font-weight:600;">{{ l10n("Account aanmaken", "Create account", "Créer un compte") }}</a>
