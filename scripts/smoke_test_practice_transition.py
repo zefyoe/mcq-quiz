@@ -47,11 +47,11 @@ try:
     assert "2027" not in page.text and "Gaillait" not in page.text and "Pavillon" not in page.text
     assert "data-slot=" not in page.text and "<form" not in page.text
     assert "PATIENT ARCHIVE" not in page.text and page.headers["Cache-Control"]=="private, no-store"
-    booking_phone = "tel:+32469155653"
-    assert (booking_phone in page.text) == wirc
+    booking_phone = "tel:+32456652189"
+    assert booking_phone in page.text
+    assert ("0456 65 21 89" if wirc else "+32 456 65 21 89") in page.text
     if not wirc:
         assert "wirc.be" not in page.text.lower() and "Woluwe" not in page.text and "Location" not in page.headers
-        assert "tel:+32456652189" in page.text
     for route in ("/agenda/hold","/agenda/draft","/agenda/book"):
         response=public.post(route,base_url=base,data={"slot_start":day.isoformat(),"patient_name":"STALE FORM"})
         assert response.status_code==423 and response.json["ok"] is False
@@ -84,7 +84,7 @@ try:
         confirmation=PdfReader(io.BytesIO(create_appointment_confirmation_pdf(patient_name="PATIENT FICTIF WIRC",starts_at=day,
             examination="Examen fictif",practice_address="Adresse fictive WIRC")))
         assert "WIRC" in confirmation.pages[0].extract_text() and confirmation.metadata.author==PRACTICE_NAME
-        assert "0469 15 56 53" in confirmation.pages[0].extract_text()
+        assert "0456 65 21 89" in confirmation.pages[0].extract_text()
         assert confirmation.pages[0]["/Annots"][0].get_object()["/A"]["/URI"] == booking_phone
         # WIRC opens Thursday mornings with ten-minute visits.
         thursday=(day+timedelta(days=2)).replace(hour=8,minute=0)
