@@ -128,6 +128,12 @@ try:
   assert owner.get(url+'/qr').status_code == 409
   desk=owner.get(base+'/qr')
   assert desk.status_code == 200 and '15,26 €' in desk.text and 'USW' in desk.text
+  changed = post(base+'/qr',amount='17,35')
+  assert changed.json['amount'] == '17,35 €' and changed.json['reference'] == 'USW'
+  assert changed.json['image'] not in desk.text
+  for invalid in ('0','-1','10001','15.269',''):
+   assert post(base+'/qr',amount=invalid).status_code == 400
+  assert post(url+'/qr',amount='15').status_code == 405
   issued=post(url+'/issue',revision=inv['revision'])
   screen=owner.get(url+'/qr')
   assert screen.status_code == 200 and 'data:image/png;base64,' in screen.text

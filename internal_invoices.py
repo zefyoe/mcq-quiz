@@ -170,10 +170,11 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             invoice_settings_missing=settings_missing(settings),gmail_ready=bool(gmail_connection()),
             billing_choices=INTERNAL_INAMI_CHOICES)
 
-    @app.get('/admin/appointments/invoices/qr')
+    @app.route('/admin/appointments/invoices/qr', methods=['GET', 'POST'])
     @app.get('/admin/appointments/invoices/<invoice_id>/qr')
     def admin_payment_qr(invoice_id=None):
-        denied = authorize()
+        editing = request.method == 'POST'
+        denied = authorize(editing)
         if denied:
             return denied
         if not AGENDA_ONLY:
@@ -188,12 +189,27 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         else:
             issuer, _ = settings_data()
             cents, reference = 1526, 'USW'
+            if editing:
+                raw = request.form.get('amount', '').strip()
+                if not re.fullmatch(r'[0-9]{1,5}([.,][0-9]{1,2})?', raw):
+                    return failure('Indiquez un montant en euros avec deux décimales maximum.')
+                try:
+                    cents = money(raw)
+                except ValueError as exc:
+                    return failure(str(exc))
+                if cents == 0:
+                    return failure('Le montant doit être supérieur à zéro.')
         error = payment_account_error(issuer)
         if error:
+            if editing:
+                return failure(error, 409)
             return render_template('payment_qr.html', error=error), 409
         image = b64encode(transfer_png(issuer, cents, reference)).decode('ascii')
-        return render_template('payment_qr.html', image=image, amount=euro(cents).replace('EUR', '€'),
-            holder=issuer['account_holder'], iban=issuer['iban'], reference=reference)
+        payment = dict(image=image, amount=euro(cents).replace('EUR', '€'),
+                       holder=issuer['account_holder'], iban=issuer['iban'], reference=reference)
+        if editing:
+            return jsonify(ok=True, **payment)
+        return render_template('payment_qr.html', **payment, editable=not invoice_id, csrf_token=csrf_token())
 
     @app.route('/admin/appointments/invoices/settings',methods=['GET','POST'])
     def admin_invoice_settings():

@@ -22,7 +22,14 @@
     img { width: 100%; max-width: 65vh; justify-self: center; image-rendering: pixelated; }
     button { background: #edf4f1; color: #14574d; border: 0; border-radius: 10px; padding: 12px 16px;
              cursor: pointer; font: inherit; font-size: 14px; }
-    .controls { display: flex; gap: 8px; margin-top: 20px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    [hidden] { display: none !important; }
+    form { width: min(100%, 400px); background: white; padding: 26px; border-radius: 22px; }
+    label { display: block; font-weight: 600; }
+    input { display: block; width: 100%; margin-top: 10px; padding: 12px; font-size: 28px;
+            border: 1px solid #85afa2; border-radius: 10px; color: #173c38; }
+    form button[type=submit] { color: white; background: #146559; }
+    #error { color: #9a3232; }
     @media (max-width: 650px) {
       main { grid-template-columns: 1fr; text-align: center; gap: 6px; padding: 18px; }
       section { display: contents; }
@@ -50,12 +57,79 @@
       <dt>Communication</dt><dd>{{ reference }}</dd>
     </dl>
     <div class="controls">
+      {% if editable %}<button type="button" id="change">Modifier le montant</button>{% endif %}
       <button type="button" id="fullscreen" hidden>Plein écran</button>
       <button type="button" onclick="window.print()">Imprimer</button>
     </div>
   </section>
   <img src="data:image/png;base64,{{ image }}" alt="Code QR pour le virement de {{ amount }}">
 </main>
+{% if editable %}
+<form id="amount-form" method="post" hidden>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Montant à payer (€)<input name="amount" inputmode="decimal" autocomplete="off" required maxlength="8"></label>
+  <p id="error" role="alert"></p>
+  <div class="controls">
+    <button type="button" id="cancel">Annuler</button>
+    <button type="submit">Afficher le QR</button>
+  </div>
+</form>
+<script>
+  const main = document.querySelector('main');
+  const amountForm = document.getElementById('amount-form');
+  const input = amountForm.elements.amount;
+  const error = document.getElementById('error');
+  const change = document.getElementById('change');
+  const cancel = document.getElementById('cancel');
+  function showPayment() {
+    amountForm.hidden = true;
+    main.hidden = false;
+    change.focus({preventScroll:true});
+  }
+  change.onclick = () => {
+    main.hidden = true;
+    amountForm.hidden = false;
+    error.textContent = '';
+    input.value = main.querySelector('strong').textContent.replace(/[\s€]/g, '');
+    input.focus();
+    input.select();
+  };
+  cancel.onclick = showPayment;
+  amountForm.onsubmit = async event => {
+    event.preventDefault();
+    const body = new FormData(amountForm);
+    amountForm.inert = true;
+    error.textContent = 'Préparation du QR…';
+    try {
+      const response = await fetch(location.pathname, {method:'POST', body, signal:AbortSignal.timeout(15000)});
+      if (response.redirected || response.status === 409) {
+        location.reload();
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok) {
+        error.textContent = data.error || 'Vérifiez le montant.';
+        return;
+      }
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + data.image;
+      image.alt = 'Code QR pour le virement de ' + data.amount;
+      await image.decode();
+      main.querySelector('img').replaceWith(image);
+      main.querySelector('strong').textContent = data.amount;
+      const [holder, iban, reference] = main.querySelectorAll('dd');
+      holder.textContent = data.holder;
+      iban.textContent = data.iban;
+      reference.textContent = data.reference;
+      showPayment();
+    } catch {
+      error.textContent = 'Création impossible. Réessayez.';
+    } finally {
+      amountForm.inert = false;
+    }
+  };
+</script>
+{% endif %}
 <script>
   const toggle = document.getElementById('fullscreen');
   toggle.hidden = !document.fullscreenEnabled;
