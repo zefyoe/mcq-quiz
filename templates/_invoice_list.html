@@ -11,7 +11,7 @@
   <span class="invoice-avatar" aria-hidden="true">{{ names[0][:1] }}{{ names[-1][:1] if names|length>1 else '' }}</span>
   <span class="invoice-card-patient"><strong>{{ invoice.data.patient_name or 'Patient à compléter' }}</strong><span class="invoice-card-exam">{{ invoice.data.examination }}</span><small>{{ invoice.data.examination_date[8:10] }}/{{ invoice.data.examination_date[5:7] }}/{{ invoice.data.examination_date[:4] }} · {{ invoice.number or 'Brouillon' }}</small></span>
   <span class="invoice-card-date"><small>Examen</small><strong>{{ invoice.data.examination_date[8:10] }}/{{ invoice.data.examination_date[5:7] }}/{{ invoice.data.examination_date[:4] }}</strong>{% if invoice.due_date and not invoice.paid_on %}<small>Échéance {{ invoice.due_date[8:10] }}/{{ invoice.due_date[5:7] }}</small>{% endif %}</span>
-  <span class="invoice-card-payment"><strong>{{ euro(invoice.data.patient_cents).replace(' EUR',' €') }}</strong><span class="invoice-state is-{{ 'paid' if invoice.paid_on else invoice.state }}">{{ 'Réglée' if invoice.paid_on else ('À payer' if invoice.state=='issued' else 'Brouillon') }}</span></span>
+  <span class="invoice-card-payment"><strong>{{ euro(invoice.data.patient_cents).replace(' EUR',' €') }}</strong><span class="invoice-state is-{{ 'paid' if invoice.paid_on else invoice.state }}">{{ 'Réglée' if invoice.paid_on else (('À payer' if invoice.data.patient_cents else 'Sans objet') if invoice.state=='issued' else 'Brouillon') }}</span></span>
   <span class="invoice-card-arrow" aria-hidden="true">›</span>
 </button>
 {% endfor %}

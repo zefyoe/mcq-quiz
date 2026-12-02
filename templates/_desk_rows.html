@@ -1,0 +1,23 @@
+{% set labels={'address':'Compléter l’adresse','issue':'Émettre la facture','perform':'Examen réalisé','draft':'Voir le brouillon','review':'Vérifier l’envoi','receipt':'Envoyer le reçu','view':'Voir la facture','mail':'Envoyer la facture','payment':'Vérifier le paiement'} %}
+<div class="desk-grid">
+<section class="desk-list"><header><h2>{{ ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'][day.weekday()] }} {{ day.strftime('%d/%m') }}</h2><span>{{ rows|length }} rendez-vous</span></header>
+{% for r in rows %}
+{% set target %}{% if r.item %}data-invoice-open="{{ r.item.id }}"{% else %}data-invoice-create data-source-key="{{ r.context_key }}" data-invoice-appointment="{{ r.appointment_id }}" data-invoice-reservation="{{ r.reservation_start }}"{% endif %}{% endset %}
+<article><time>{{ r.starts_at[11:] }}</time><div class="desk-info"><button type="button" {{ target }}>{{ r.patient_name }}</button><span>{{ r.examination }}</span>
+<div>{% if r.issued %}<small>Patient · {{ r.patient }}</small> <small>Mutualité · {{ r.insurer }}</small>{% else %}<small>{{ 'Examen réalisé' if r.performed else 'Prévu' }}</small>{% endif %}</div></div>
+<div class="desk-actions">
+{% if r.action=='qr' %}<a class="primary" target="_blank" rel="noopener noreferrer" href="{{ url_for('admin_payment_qr',invoice_id=r.item.id) }}">Afficher le QR ↗</a>
+{% else %}<button type="button" class="primary" {{ target }} data-focus="{{ r.action }}">{{ labels[r.action] }}</button>{% endif %}
+{% if r.issued %}<button type="button" {{ target }} data-focus="payment">Suivi</button>
+{% elif not r.performed %}<button type="button" data-manage data-id="{{ r.appointment_id }}" data-hold="{{ r.reservation_start }}" data-key="{{ r.context_key }}" data-time="{{ r.starts_at }}" data-name="{{ r.patient_name }}">Gérer</button>{% endif %}
+</div></article>
+{% else %}<p class="desk-empty">Aucun rendez-vous ce jour.</p>{% endfor %}
+</section>
+<aside class="desk-close"><h2>Clôture du jour</h2>
+{% for title,entries in groups.items() %}
+<details><summary>{{ title }} <b>{{ entries|length }}</b></summary>
+{% if loop.last %}<small>Toutes dates · au {{ today.strftime('%d/%m/%Y') }}</small>{% endif %}
+{% for id,name,info in entries %}<button type="button" data-invoice-open="{{ id }}">{{ name }}<span>{{ info }}</span></button>{% else %}<p>Aucun dossier.</p>{% endfor %}
+</details>{% endfor %}
+</aside>
+</div>

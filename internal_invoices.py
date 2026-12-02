@@ -12,6 +12,14 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from flask import abort, jsonify, make_response, render_template, request, url_for
 from sqlalchemy import text
+from reception import secretary, event
+from models import BillingEvent, AppointmentTrash
+from gmail_reporting import send_gmail_message
+from zoneinfo import ZoneInfo
+
+METHODS={'bank':'Extrait bancaire','cash':'Espèces reçues','terminal':'Terminal confirmé'}
+INSURER={'pending':'À suivre','submitted':'Transmise','received':'Reçue','disputed':'À vérifier'}
+COLLECTION={'desk':'À l’accueil','later':'Plus tard','check':'À vérifier'}
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 from models import (db, Appointment, AppointmentHold, AppointmentPatientDetails, HistoricalDossier,
@@ -70,7 +78,9 @@ def settings_missing(data):
 
 def invoice_payload(item):
     issuer = unpack(item.issuer_json) if item.state == 'issued' else settings_data()[0]
-    return dict(id=item.id,state=item.state,revision=item.revision,number=item.number or '',data=unpack(item.data_json),
+    data=unpack(item.data_json)
+    if secretary():data.pop('national_number',None)
+    return dict(id=item.id,state=item.state,revision=item.revision,number=item.number or '',data=data,
         issuer=issuer, qr_error=payment_account_error(issuer) if AGENDA_ONLY else '',
         invoice_date=item.invoice_date.isoformat() if item.invoice_date else '',due_date=item.due_date.isoformat() if item.due_date else '',
         paid_on=item.paid_on.isoformat() if item.paid_on else '',email_state=item.email_state,
@@ -78,7 +88,7 @@ def invoice_payload(item):
         pdf_url=url_for('admin_invoice_pdf',invoice_id=item.id))
 
 
-def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token, now, record_key, gmail_connection, send_invoice):
+def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensure_schema, csrf_token, now, record_key, gmail_connection, send_invoice):
     def authorize(write=False):
         denied=admin_required()
         if denied: return denied
@@ -88,7 +98,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
     def item_or_404(invoice_id,lock=False):
         query=PatientInvoice.query.filter_by(id=invoice_id)
         item=(query.with_for_update() if lock else query).first()
-        if item is None: abort(404)
+        if item is None or (secretary() and item.context_key.startswith('historical:')): abort(404)
         return item
 
     def stale(item):
@@ -98,10 +108,13 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         db.session.rollback()
         return jsonify(ok=False,error=message),status
 
-    def appointment_sources(words=(), limit=None):
+    def appointment_sources(words=(), limit=None, day=None):
         matches = []
         appointments=db.session.query(Appointment.id,Appointment.starts_at,Appointment.patient_name,
             Appointment.inami_code,Appointment.appointment_type,Appointment.created_at)
+        if day:
+            start=datetime.combine(day,datetime.min.time()); end=start+timedelta(days=1)
+            appointments=appointments.filter(Appointment.starts_at>=start,Appointment.starts_at<end)
         for word in words:
             appointments=appointments.filter(Appointment.patient_name.icontains(word,autoescape=True))
         for record in appointments.order_by(Appointment.starts_at,Appointment.id).limit(limit):
@@ -109,12 +122,13 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             key=record_key(Appointment(id=record.id,starts_at=record.starts_at,patient_name=record.patient_name,created_at=record.created_at))
             matches.append(dict(appointment_id=record.id,context_key=key,
                 patient_name=record.patient_name,starts_at=record.starts_at.isoformat(timespec='minutes'),
-                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or record.appointment_type or 'Examen échographique',
+                examination=(exam_labels.get(code) if day else None) or INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or record.appointment_type or 'Examen échographique',
                 kind='Rendez-vous'))
         # Older reservations store names in JSON text. Read that small field
         # safely, including legacy malformed entries, and ignore booking claims.
         booked=db.session.query(Appointment.id).filter(Appointment.starts_at==AppointmentHold.starts_at).exists()
         holds=db.session.query(AppointmentHold.starts_at,AppointmentHold.token,AppointmentHold.draft_data).filter(~booked).order_by(AppointmentHold.starts_at)
+        if day:holds=holds.filter(AppointmentHold.starts_at>=start,AppointmentHold.starts_at<end)
         found=0
         for stamp,token,raw in holds.yield_per(200):
             try:draft=unpack(raw)
@@ -126,7 +140,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             matches.append(dict(reservation_start=stamp.isoformat(timespec='minutes'),
                 context_key=record_key(AppointmentHold(starts_at=stamp,token=token)),patient_name=name,
                 starts_at=stamp.isoformat(timespec='minutes'),
-                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or 'Examen échographique',kind='Rendez-vous'))
+                examination=(exam_labels.get(code) if day else None) or INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or 'Examen échographique',kind='Rendez-vous'))
             found+=1
             if limit is not None and found >= limit:break
         return matches
@@ -138,12 +152,13 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         page=max(1,request.args.get('page',1,type=int));size=40
         status=request.args.get('status','all')
         if status not in {'all','draft','outstanding','paid'}:status='all'
-        query=PatientInvoice.query
+        query=visible_invoices()
+        payable=db.cast(PatientInvoice.data_json,db.JSON)['patient_cents'].as_integer()>0 if db.engine.dialect.name=='postgresql' else db.func.json_extract(PatientInvoice.data_json,'$.patient_cents')>0
         counts=dict(all=query.count(),draft=query.filter_by(state='draft').count(),
-            outstanding=query.filter(PatientInvoice.state=='issued',PatientInvoice.paid_on.is_(None)).count(),
+            outstanding=query.filter(PatientInvoice.state=='issued',payable,PatientInvoice.paid_on.is_(None)).count(),
             paid=query.filter(PatientInvoice.paid_on.is_not(None)).count())
         if status=='draft':query=query.filter_by(state='draft')
-        elif status=='outstanding':query=query.filter(PatientInvoice.state=='issued',PatientInvoice.paid_on.is_(None))
+        elif status=='outstanding':query=query.filter(PatientInvoice.state=='issued',payable,PatientInvoice.paid_on.is_(None))
         elif status=='paid':query=query.filter(PatientInvoice.paid_on.is_not(None))
         # Unbilled appointments stay linked to the live calendar until the first edit.
         billed = {key for key, in db.session.query(PatientInvoice.context_key)}
@@ -238,6 +253,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         except ValueError as error:return failure(str(error))
         row=db.session.get(InvoiceSettings,1)
         if row is None:row=InvoiceSettings(id=1);db.session.add(row)
+        event(None,"Paramètres de facturation mis à jour")
         row.data_json=json.dumps(settings,ensure_ascii=False)
         try:db.session.commit()
         except (IntegrityError,StaleDataError):return failure('Les coordonnées ont changé. Rechargez la page.',409)
@@ -268,7 +284,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             HistoricalDossier.patient_name,HistoricalDossier.examination)
         for word in words:
             history=history.filter(HistoricalDossier.patient_name.icontains(word,autoescape=True))
-        for record in history.order_by(HistoricalDossier.examined_on,HistoricalDossier.id).limit(limit+1):
+        for record in [] if secretary() else history.order_by(HistoricalDossier.examined_on,HistoricalDossier.id).limit(limit+1):
             matches.append(dict(historical_id=record.id,context_key='historical:'+str(record.id),
                 patient_name=record.patient_name,starts_at=record.examined_on.isoformat(),
                 examination=record.examination,kind='Ancien dossier'))
@@ -287,6 +303,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if denied:return denied
         values=request.form;source={};settings,_=settings_data()
         if values.get('historical_id'):
+            if secretary():abort(403)
             record=HistoricalDossier.query.filter_by(id=values.get('historical_id',type=int)).with_for_update().first()
             if record is None:abort(404)
             key='historical:'+str(record.id)
@@ -322,6 +339,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             insurance_cents=tariff.get('exam_reimbursement_cents',0),tariff_reference='2026-01-01' if tariff else '')
         item=PatientInvoice(id=str(uuid.uuid4()),context_key=key,data_json=json.dumps(data,ensure_ascii=False))
         db.session.add(item)
+        event(item,'Brouillon créé · Patient '+euro(data['patient_cents'])+' · Mutualité '+euro(data['insurance_cents']))
         try:db.session.commit()
         except IntegrityError:
             db.session.rollback();item=PatientInvoice.query.filter_by(context_key=key).first()
@@ -337,7 +355,11 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if item.state!='draft':return failure('Une facture émise est figée. Les coordonnées et montants ne peuvent plus être modifiés.',409)
         if stale(item):return failure('Ce brouillon a changé dans une autre fenêtre. Rechargez-le avant de modifier.',409)
         data=unpack(item.data_json)
+        before=data.copy()
         for name,limit in DATA_FIELDS.items():
+            if secretary() and name in ('national_number','examination_date','doctor_name','doctor_inami','patient_name'):
+                if name.startswith('doctor_') and not data.get(name):data[name]=settings_data()[0][name]
+                continue
             value=request.form.get(name,'').strip()
             if len(value)>limit:return failure('Le champ '+name+' est trop long.')
             data[name]=value
@@ -352,6 +374,14 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if 'ticket_amount' in request.form:
             return failure('Rechargez la page pour utiliser le nouveau formulaire.', 409)
         data.pop('ticket_cents', None)
+        labels=dict(zip(DATA_FIELDS,('Identité','E-mail','Rue','Code postal','Localité','Pays','N° dossier',
+            'Examen','Date','Code INAMI','Médecin','INAMI médecin','Prescripteur','Mutualité','Assurabilité')))
+        changes=[labels[k] for k in DATA_FIELDS if before.get(k)!=data.get(k)]
+        for k,title in [('patient_cents','Patient'),('insurance_cents','Mutualité')]:
+            if before.get(k)!=data[k]:
+                changes.append(title+' '+euro(before.get(k,0))+' → '+euro(data[k]))
+        if changes:
+            event(item,'Brouillon modifié · '+' · '.join(changes)+reason_note())
         item.data_json=json.dumps(data,ensure_ascii=False);item.updated_at=datetime.utcnow()
         try:db.session.commit()
         except StaleDataError:return failure('Le brouillon a changé. Vos saisies restent dans le formulaire.',409)
@@ -365,6 +395,9 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if item.state=='issued':return jsonify(ok=True,invoice=invoice_payload(item))
         if item.state!='draft' or stale(item):return failure('Rechargez le dernier brouillon avant de l’émettre.',409)
         issuer,_=settings_data();data=unpack(item.data_json)
+        if AppointmentTrash.query.filter_by(context_key=item.context_key,restored_at=None).first():
+            return failure('Rendez-vous annulé. Rétablissez-le avant émission.',409)
+        if secretary() and not data.get('performed'):return failure('Confirmez la réalisation de l’examen avant émission.')
         if settings_missing(issuer):return failure('Complétez les coordonnées de facturation du cabinet dans Paramètres.')
         required=('patient_name','patient_street','patient_postcode','patient_city','examination','examination_date','billing_code','doctor_name','doctor_inami','mutuality')
         if any(not data.get(name) for name in required):return failure('Complétez le patient, son adresse, le médecin, la mutualité et l’examen avant d’émettre.')
@@ -389,6 +422,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             item.invoice_date=today;item.due_date=today+timedelta(days=30);item.state='issued'
             item.issuer_json=json.dumps(issuer,ensure_ascii=False)
             item.pdf_data=create_invoice_pdf(data=data,issuer=issuer,number=item.number,invoice_date=today)
+            event(item,'Examen réalisé · Facture émise '+item.number+' · Patient '+euro(data['patient_cents'])+' · Mutualité '+euro(data['insurance_cents']))
             item.updated_at=datetime.utcnow();db.session.commit()
         except (IntegrityError,StaleDataError):return failure('La facture vient de changer. Rechargez-la : aucun second numéro n’a été attribué.',409)
         except SQLAlchemyError:return failure('Émission non confirmée. Réessayez sans recréer le brouillon.',503)
@@ -427,6 +461,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         claimed=PatientInvoice.query.filter(PatientInvoice.id==item.id,PatientInvoice.email_state.notin_(['sending','uncertain'])).update({PatientInvoice.email_state:'sending'},synchronize_session=False)
         if claimed!=1:return failure('Un envoi est en cours ou reste à vérifier dans Gmail.',409)
         delivery=InvoiceDelivery(token=token,invoice_id=item.id,recipient=recipient)
+        event(item,'Envoi de facture demandé · '+recipient)
         db.session.add(delivery)
         try:db.session.commit()
         except IntegrityError:return failure('Cette demande d’envoi existe déjà. Rechargez la facture.',409)
@@ -435,9 +470,11 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
                 pdf=item.pdf_data,number=item.number,message_key='invoice-'+token)
         except ReportMailError as error:
             item=db.session.get(PatientInvoice,invoice_id);item.email_state='uncertain'
+            event(item,'Envoi de facture non confirmé')
             delivery.status='uncertain';delivery.updated_at=datetime.utcnow();db.session.commit()
             return failure(str(error)+' Vérifiez les messages envoyés avant de réactiver l’envoi.',502)
         item=db.session.get(PatientInvoice,invoice_id);item.email_state='sent';item.last_recipient=recipient;item.last_sent_at=datetime.utcnow()
+        event(item,'Facture confiée à Gmail · '+recipient)
         delivery.status='sent';delivery.provider_id=provider_id;delivery.updated_at=datetime.utcnow()
         try:db.session.commit()
         except SQLAlchemyError:return failure('Gmail a accepté le message, mais le suivi local reste à vérifier. Ne renvoyez pas la facture sans vérifier Gmail.',503)
@@ -453,6 +490,7 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         pending=InvoiceDelivery.query.filter_by(invoice_id=item.id).filter(InvoiceDelivery.status.in_(['pending','uncertain'])).all()
         if any(d.status=='pending' and datetime.utcnow()-d.created_at<timedelta(minutes=2) for d in pending):return failure('Attendez la fin de l’envoi en cours.',409)
         for delivery in pending:delivery.status='reviewed';delivery.updated_at=datetime.utcnow()
+        event(item,'Envoi réactivé après vérification Gmail')
         item.email_state='idle';db.session.commit()
         return jsonify(ok=True,invoice=invoice_payload(item))
 
@@ -466,5 +504,170 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         try:paid=date.fromisoformat(raw) if raw else None
         except ValueError:return failure('Date de paiement invalide.')
         if paid and not item.invoice_date<=paid<=now().date():return failure('Le paiement doit se situer entre la date de facture et aujourd’hui.')
-        item.paid_on=paid;db.session.commit()
+        data=unpack(item.data_json)
+        if data.get('receipt') in ('sending','uncertain'):return failure('Vérifiez d’abord l’envoi du reçu.',409)
+        if not data['patient_cents']:return failure('Aucun montant patient à régler.')
+        method=request.form.get('method')
+        if paid and method not in METHODS:return failure('Indiquez comment la réception a été vérifiée.')
+        if item.paid_on and (secretary() or not reason_note()):
+            return failure('Correction réservée au praticien, avec motif.',409)
+        if not item.paid_on and not paid:return failure('Indiquez la date de réception.')
+        old=payment_label(item.paid_on,data.get('method'))
+        if paid==item.paid_on and method==data.get('method'):return failure('Paiement inchangé.')
+        item.paid_on=paid
+        data.update(method=method if paid else '',receipt='',collection='check' if not paid else data.get('collection','desk'))
+        return update(item,data,'Patient '+euro(data['patient_cents'])+' · '+old+' → '+payment_label(paid,method)+reason_note())
+
+    def payment_label(day,method):
+        return day.strftime('%d/%m/%Y')+' · '+METHODS.get(method,'Mode non renseigné') if day else 'Non réglé'
+
+    def visible_invoices():
+        q=PatientInvoice.query
+        return q.filter(~PatientInvoice.context_key.startswith('historical:')) if secretary() else q
+
+    def reason_note():
+        reason=request.form.get('reason','').strip()
+        if len(reason)>300:abort(400)
+        return ' · Motif : '+reason if reason else ''
+
+    def update(item,data,message):
+        item.data_json=json.dumps(data,ensure_ascii=False)
+        event(item,message)
+        try:db.session.commit()
+        except StaleDataError:return failure('La facture a changé. Rechargez-la.',409)
         return jsonify(ok=True,invoice=invoice_payload(item))
+
+    @app.get('/admin/appointments/invoices/<invoice_id>/history')
+    def invoice_history(invoice_id):
+        denied=authorize()
+        if denied:return denied
+        item=item_or_404(invoice_id)
+        entries=BillingEvent.query.filter_by(invoice_id=item.id).order_by(BillingEvent.id.desc()).all()
+        return jsonify(ok=True,entries=[dict(actor=e.actor,message=e.message,
+            stamp=e.stamp.replace(tzinfo=ZoneInfo('UTC')).astimezone(ZoneInfo('Europe/Brussels')).strftime('%d/%m/%Y %H:%M:%S')) for e in entries])
+
+    @app.post('/admin/appointments/invoices/<invoice_id>/flow')
+    def invoice_flow(invoice_id):
+        denied=authorize(True)
+        if denied:return denied
+        item=item_or_404(invoice_id,True)
+        if stale(item):return failure('La facture a changé. Rechargez-la.',409)
+        data=unpack(item.data_json)
+        key=request.form.get('field');value=request.form.get('value')
+        if key=='performed' and AppointmentTrash.query.filter_by(context_key=item.context_key,restored_at=None).first():
+            return failure('Rendez-vous annulé.',409)
+        if key=='performed' and item.state=='draft' and value in ('yes','no'):
+            if bool(data.get('performed'))==(value=='yes'):return failure('Statut inchangé.')
+            if value=='no' and (secretary() or not reason_note()):return failure('Correction réservée au praticien, avec motif.')
+            try:day=date.fromisoformat(data['examination_date'])
+            except ValueError:return failure('Vérifiez la date.')
+            if value=='yes' and day>now().date():return failure('Cet examen est à venir.')
+            data[key]=value=='yes'
+            return update(item,data,('Examen réalisé' if data[key] else 'Réalisation annulée')+reason_note())
+        if item.state!='issued':return failure('Émettez la facture avant le suivi.')
+        if key=='insurer' and data['insurance_cents']:
+            options,title,old=INSURER,'Mutualité',data.get(key,'pending')
+            if (old=='received' or value=='pending') and (secretary() or not reason_note()):
+                return failure('Correction réservée au praticien, avec motif.')
+        elif key=='collection' and not item.paid_on and data['patient_cents']:
+            options,title,old=COLLECTION,'Patient',data.get(key,'desk')
+        else:return failure('Action indisponible.')
+        if value not in options or value==old:return failure('Choisissez un nouveau statut.')
+        data[key]=value
+        return update(item,data,title+' · '+options[old]+' → '+options[value]+reason_note())
+
+    @app.post('/admin/appointments/invoices/<invoice_id>/receipt')
+    def invoice_receipt(invoice_id):
+        denied=authorize(True)
+        if denied:return denied
+        item=item_or_404(invoice_id,True)
+        data=unpack(item.data_json)
+        if stale(item) or not item.paid_on or item.state!='issued':
+            return failure('Rechargez une facture réglée.',409)
+        if data.get('receipt') in ('sending','uncertain'):
+            resolution=request.form.get('resolution')
+            if secretary() or resolution not in ('sent','idle') or not reason_note() or (
+                datetime.utcnow()-datetime.fromisoformat(data['receipt_started'])<timedelta(minutes=2)):
+                return failure('Envoi à vérifier dans Gmail par le praticien après deux minutes.',409)
+            data['receipt']=resolution
+            return update(item,data,'Vérification Gmail · '+('Reçu envoyé' if resolution=='sent' else 'Reçu non envoyé')+reason_note())
+        if data.get('receipt')=='sent' or request.form.get('resolution'):return failure('Vérifiez le dernier envoi.',409)
+        connection=gmail_connection()
+        recipient=request.form.get('recipient','').strip()
+        if not connection or not valid_email(recipient) or request.form.get('patient_agreement')!='1':
+            return failure('Vérifiez Gmail, le destinataire et l’accord du patient.')
+        token=str(uuid.uuid4())
+        data.update(receipt='sending',receipt_started=datetime.utcnow().isoformat(),receipt_token=token)
+        message=(f"Bonjour,\n\nNous confirmons la réception de {euro(data['patient_cents'])} le "
+                 f"{item.paid_on:%d/%m/%Y} pour la facture {item.number}.\nSolde patient : 0,00 EUR.\n\n"
+                 +unpack(item.issuer_json)['legal_name'])
+        item.data_json=json.dumps(data)
+        event(item,'Envoi de reçu demandé · '+recipient)
+        try:db.session.commit()
+        except StaleDataError:return failure('Rechargez la facture.',409)
+        try:
+            send_gmail_message(connection=connection,secret=app.secret_key,recipient=recipient,
+                subject='Reçu de paiement · '+item.number,body=message,message_key='receipt-'+token)
+            state='sent'
+        except ReportMailError:state='uncertain'
+        db.session.refresh(item,with_for_update=True)
+        data=unpack(item.data_json)
+        if data.get('receipt_token')!=token or data.get('receipt')!='sending':
+            return failure('Vérifiez les messages envoyés.',409)
+        data['receipt']=state
+        return update(item,data,('Reçu confié à Gmail · ' if state=='sent' else 'Reçu non confirmé · ')+recipient)
+
+    def selected_day():
+        try:
+            day=date.fromisoformat(request.args.get('date') or now().date().isoformat())
+            if not 1900<=day.year<=9998:abort(400)
+            return day
+        except ValueError:abort(400)
+
+    @app.get('/admin/appointments/desk/slots')
+    def reception_slots():
+        denied=authorize()
+        if denied:return denied
+        if not AGENDA_ONLY:abort(404)
+        return jsonify(ok=True,slots=[s.isoformat(timespec='minutes') for s in slots(selected_day(),release_in_pairs=False)])
+
+    @app.get('/admin/appointments/desk')
+    def reception_day():
+        denied=authorize()
+        if denied:return denied
+        if not AGENDA_ONLY:abort(404)
+        day=selected_day();today=now().date()
+        rows=sorted(appointment_sources(day=day),key=lambda r:r['starts_at'])
+        invoices={i.context_key:i for i in visible_invoices().filter(PatientInvoice.context_key.in_([r['context_key'] for r in rows]))}
+        groups={'À facturer':[], 'À vérifier':[], 'Échéance dépassée':[]}
+        for row in rows:
+            i=invoices.get(row['context_key'])
+            d=unpack(i.data_json) if i else {}
+            issued=i and i.state=='issued'
+            row.update(item=i,d=d,issued=issued,performed=issued or d.get('performed'),action='address')
+            if not issued:
+                if d.get('performed'):groups['À facturer'].append((i.id,row['patient_name'],row['starts_at'][11:]))
+                if all(d.get(k) for k in ('patient_street','patient_postcode','patient_city')):
+                    row['action']='issue' if row['performed'] else ('perform' if day<=today else 'draft')
+            else:
+                row['patient']='Sans objet' if not d['patient_cents'] else 'Réglé' if i.paid_on else COLLECTION[d.get('collection','desk')]
+                row['insurer']=INSURER[d.get('insurer','pending')] if d['insurance_cents'] else 'Sans objet'
+                if i.paid_on:
+                    row['action']='view' if d.get('receipt')=='sent' else 'review' if d.get('receipt') in ('uncertain','sending') else 'receipt'
+                elif not d['patient_cents']:row['action']='view'
+                elif d.get('collection')=='later':
+                    row['action']='payment' if i.email_state=='sent' else 'mail'
+                else:row['action']='payment' if d.get('collection')=='check' else 'qr'
+                if (not i.paid_on and d['patient_cents'] and (d.get('collection')!='later' or i.email_state!='sent')
+                    or d.get('insurer')=='disputed' or d.get('receipt') in ('uncertain','sending')
+                    or i.email_state in ('uncertain','sending')):
+                    groups['À vérifier'].append((i.id,row['patient_name'],i.number))
+        overdue=visible_invoices().filter(PatientInvoice.state=='issued',PatientInvoice.paid_on.is_(None),
+            PatientInvoice.due_date<today).order_by(PatientInvoice.due_date)
+        for item in overdue.yield_per(100):
+            d=unpack(item.data_json)
+            if d['patient_cents']:groups['Échéance dépassée'].append((item.id,d['patient_name'],item.number+' · '+item.due_date.strftime('%d/%m')))
+        context=dict(rows=rows,groups=groups,day=day,today=today,prev=day-timedelta(days=1),next_day=day+timedelta(days=1),
+            internal_agenda=True,desk_page=True,csrf_token=csrf_token(),billing_choices=INTERNAL_INAMI_CHOICES)
+        if request.args.get('fragment')=='1':return jsonify(ok=True,html=render_template('_desk_rows.html',**context))
+        return render_template('reception_day.html',**context)

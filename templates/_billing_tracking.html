@@ -1,0 +1,26 @@
+<details id="invoice-payment-panel" class="desk-detail" hidden>
+  <summary id="payment-title">Paiement patient</summary>
+  <label id="desk-mode">Règlement<select id="desk-collection"><option value="desk">À l’accueil</option><option value="later">Plus tard · envoi par e-mail</option><option value="check">À vérifier</option></select></label>
+  <form id="invoice-payment-form">
+    <label>Date de réception<input type="date" name="paid_on" required></label>
+    <label>Vérification<select name="method" required><option value="">Choisir une preuve</option><option value="bank">Extrait bancaire</option><option value="cash">Espèces reçues</option><option value="terminal">Terminal confirmé</option></select></label>
+    <label id="payment-reason">Motif de correction<input name="reason" maxlength="300"></label>
+    <button type="submit" id="payment-confirm">Confirmer la réception</button>
+    <button type="button" id="payment-reverse">Annuler le règlement</button>
+  </form>
+</details>
+<details id="receipt-panel" class="desk-detail" hidden>
+  <summary id="receipt-title">Envoyer le reçu</summary>
+  <form id="receipt-form">
+    <label>E-mail du destinataire<input name="recipient" type="email" required maxlength="254"></label>
+    <label class="invoice-check"><input type="checkbox" required> Adresse vérifiée et accord du patient obtenu</label>
+    <button type="submit">Envoyer le reçu par e-mail</button>
+  </form>
+  <p id="receipt-status"></p>
+  <form id="receipt-review" hidden><label>Vérification Gmail<select name="resolution"><option value="sent">Envoi retrouvé</option><option value="idle">Aucun envoi · réactiver</option></select></label><label>Motif<input name="reason" maxlength="300" required></label><button>Confirmer</button></form>
+</details>
+<details id="insurer-panel" class="desk-detail" hidden><summary id="insurer-title">Mutualité</summary>
+  <form id="insurer-form"><label>Suivi manuel<select name="value"><option value="pending">À suivre</option><option value="submitted">Transmise</option><option value="received">Reçue</option><option value="disputed">À vérifier</option></select></label>
+    <label>Motif en cas de correction<input name="reason" maxlength="300"></label><button>Enregistrer le statut</button></form>
+</details>
+<details id="desk-history" class="desk-detail"><summary>Historique</summary><ol id="desk-events"></ol></details>

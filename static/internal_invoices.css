@@ -254,3 +254,16 @@
   #invoice-editor .invoice-form-actions { flex-wrap: wrap; }
   #invoice-editor .invoice-form-actions > button { flex: 1 auto; }
 }
+
+.internal-agenda-page .agenda-rail { overflow:auto }
+.internal-agenda-page .agenda-rail-item { min-width:0 }
+#invoice-editor .desk-detail { border:1px solid #dce6e1; border-radius:14px; margin-top:10px; padding:0 16px; color:#22483e }
+#invoice-editor .desk-detail summary { padding:15px 0; cursor:pointer; font-size:15px; font-weight:650 }
+#invoice-editor .desk-detail[open] { padding-bottom:16px }
+#invoice-editor .desk-detail form { display:grid; gap:12px; margin-top:10px }
+#invoice-editor .desk-detail input:not([type=checkbox]),#invoice-editor .desk-detail select { width:100%; min-width:0; min-height:44px; font-size:16px }
+#invoice-editor .desk-detail button,#desk-perform { min-height:44px }
+#desk-perform { margin-bottom:10px; width:100% }
+#desk-events { list-style:none; padding:0; margin:0; overflow-wrap:anywhere }
+#desk-events li { border-top:1px solid #dce6e1; padding:12px 0; font-size:14px }
+#desk-events small { display:block; color:#5e706b; margin-bottom:5px }

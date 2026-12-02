@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.orm import load_only
 
+import reception
 from models import db, Appointment, AppointmentHold, AppointmentReport, AppointmentPatientDetails, InternalRegisterExclusion, AppointmentMoveReceipt, PatientInvoice
 
 
@@ -120,6 +121,12 @@ def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token
             report=AppointmentReport.query.filter_by(context_key=old_key).with_for_update().first()
             details=db.session.get(AppointmentPatientDetails,old_key)
             invoice=PatientInvoice.query.filter_by(context_key=old_key).with_for_update().first()
+            if reception.secretary() and report:
+                return fail('Contactez le praticien pour ce rendez-vous.')
+            if invoice and (invoice.state=='issued' or json.loads(invoice.data_json).get('performed')) and reception.secretary():
+                return fail("Examen réalisé ou facturé. Contactez le praticien.")
+            if invoice:
+                reception.event(invoice,f"Déplacement · {expected} → {target}")
             exclusion=db.session.get(InternalRegisterExclusion,old_key)
             if aid:
                 count=Appointment.query.filter_by(id=aid,starts_at=expected).update({Appointment.starts_at:target},synchronize_session=False)

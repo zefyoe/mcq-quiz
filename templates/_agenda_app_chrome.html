@@ -1,17 +1,19 @@
 {% from '_agenda_icons.html' import icon %}
 <a class="agenda-skip-link" href="#agenda-main">Aller au contenu</a>
 <header class="agenda-app-header{% if not internal_agenda and appointment_phone %} has-booking-phone{% endif %}">
-  <div class="agenda-app-identity"><strong>{{ practice_short_name }}</strong><span class="agenda-app-divider"></span><div class="agenda-app-brand-copy">{% if agenda_only %}<span class="agenda-app-full-name">Woluwe Imaging Radiology</span>{% endif %}<span>{{ 'Espace praticien' if internal_agenda else 'Rendez-vous en ligne' }}</span></div></div>
+  <div class="agenda-app-identity"><strong>{{ practice_short_name }}</strong><span class="agenda-app-divider"></span><div class="agenda-app-brand-copy">{% if agenda_only %}<span class="agenda-app-full-name">Woluwe Imaging Radiology</span>{% endif %}<span>{{ 'Secrétariat' if secretary else 'Espace praticien' if internal_agenda else 'Rendez-vous en ligne' }}</span></div></div>
   {% if not internal_agenda and appointment_phone %}
   <a class="agenda-header-phone" href="{{ appointment_phone_uri }}">{{ icon('phone',17) }}<span>Rendez-vous par téléphone<strong>{{ appointment_phone }}</strong></span></a>
   {% endif %}
-  <div class="agenda-header-note">{{ icon('shield',16) }}<span>{{ 'Accès réservé au cabinet' if internal_agenda else 'Réservation sécurisée' }}</span>{% if internal_agenda %}<a class="agenda-mobile-account" href="{{ url_for('admin_home') }}" aria-label="Admin">{{ icon('settings',18) }}</a><a class="agenda-mobile-account" href="{{ url_for('logout') }}" aria-label="Se déconnecter">{{ icon('logout',18) }}</a>{% else %}<a class="agenda-login-link" href="{{ url_for('admin_appointments') }}">Log in</a>{% endif %}</div>
+  <div class="agenda-header-note">{{ icon('shield',16) }}<span>{{ 'Accès réservé au cabinet' if internal_agenda else 'Réservation sécurisée' }}</span>{% if internal_agenda %}{% if not secretary %}<a class="agenda-mobile-account" href="{{ url_for('admin_home') }}" aria-label="Admin">{{ icon('settings',18) }}</a>{% endif %}<a class="agenda-mobile-account" href="{{ url_for('logout') }}" aria-label="Se déconnecter">{{ icon('logout',18) }}</a>{% else %}<a class="agenda-login-link" href="{{ url_for('admin_appointments') }}">Log in</a>{% endif %}</div>
 </header>
 {% if internal_agenda %}
 <aside class="agenda-rail" aria-label="Navigation interne">
   <a class="agenda-rail-brand" href="{{ url_for('admin_home') }}" aria-label="Accueil {{ practice_short_name }}">{{ practice_short_name[:1] }}<span></span></a>
   <nav aria-label="Votre espace">
-    {% if billing_page|default(false) %}
+    {% if agenda_only %}<a class="agenda-rail-item{{ ' is-active' if desk_page }}" href="{{ url_for('reception_day') }}" aria-label="Accueil du jour">{{ icon('patients') }}<span>Accueil</span></a>{% endif %}
+    {% if secretary %}
+    {% elif billing_page or desk_page %}
     <a class="agenda-rail-item" href="{{ url_for('admin_appointments') }}">{{ icon('calendar') }}<span>Agenda</span></a>
     <a class="agenda-rail-item" href="{{ url_for('admin_appointments',view='patients') }}">{{ icon('patients') }}<span>Patients</span></a>
     <a class="agenda-rail-item" href="{{ url_for('admin_appointments',view='riziv') }}">{{ icon('list') }}<span>RIZIV</span></a>
@@ -24,7 +26,7 @@
     {% endif %}
     <a class="agenda-rail-item{{ ' is-active' if billing_page|default(false) else '' }}" href="{{ url_for('admin_invoice_list') }}"{% if billing_page|default(false) %} aria-current="page"{% endif %}>{{ icon('list') }}<span>Factures</span></a>
   </nav>
-  <div class="agenda-rail-bottom"><a class="agenda-rail-item" href="{{ url_for('admin_home') }}">{{ icon('settings') }}<span>Admin</span></a><a class="agenda-rail-item" href="{{ url_for('logout') }}" aria-label="Se déconnecter">{{ icon('logout') }}<span>Quitter</span></a></div>
+  <div class="agenda-rail-bottom">{% if not secretary %}<a class="agenda-rail-item" href="{{ url_for('admin_home') }}">{{ icon('settings') }}<span>Admin</span></a>{% endif %}<a class="agenda-rail-item" href="{{ url_for('logout') }}" aria-label="Se déconnecter">{{ icon('logout') }}<span>Quitter</span></a></div>
 </aside>
 {% else %}
 <aside class="agenda-rail" aria-label="Navigation des rendez-vous">

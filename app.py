@@ -56,6 +56,8 @@ from radiology_report import create_radiology_report_pdf
 from historical_dossiers import register_historical_dossiers, historical_riziv_rows
 from appointment_moves import register_appointment_moves
 from appointment_trash import register_appointment_trash
+import reception
+from models import ReceptionGrant, BillingEvent
 from internal_invoices import register_internal_invoices
 from booking_alerts import (
     alert_settings, alert_status, queue_booking_alert, set_alert_mailbox,
@@ -437,6 +439,9 @@ def route_core_domain():
             maintenance_until=MAINTENANCE_UNTIL,
         ), 503
     ensure_auth_schema_ready()
+    if reception.secretary():
+        ensure_appointment_schema()
+        return reception.guard_session()
     if AGENDA_ONLY and request.path in {"/", "/admin"}:
         return redirect(url_for("admin_appointments" if current_user.is_authenticated and user_has_admin_access(current_user) else "public_agenda"))
     if current_user.is_authenticated:
@@ -665,7 +670,7 @@ def inject_language_helpers():
         "localize_quiz_title": localize_quiz_title,
         "asset_version": app.config["STATIC_ASSET_VERSION"],
         "can_access_core": user_has_core_access(current_user),
-        "agenda_only": AGENDA_ONLY,
+        "agenda_only": AGENDA_ONLY, "secretary": reception.secretary(),
         "practice_name": PRACTICE_NAME,
         "practice_short_name": PRACTICE_SHORT_NAME,
         "practice_english_name": PRACTICE_ENGLISH_NAME,
@@ -674,7 +679,7 @@ def inject_language_helpers():
         "appointment_phone_uri": APPOINTMENT_PHONE_URI,
         "booking_start_date": BOOKING_START_DATE,
         "agenda_app_asset_version": os.stat(os.path.join(app.static_folder, 'agenda_app.css')).st_mtime_ns,
-        "invoice_asset_version": max(os.stat(os.path.join(app.static_folder,name)).st_mtime_ns for name in ('internal_invoices.js','internal_invoices.css')),
+        "invoice_asset_version": max(os.stat(os.path.join(app.static_folder,name)).st_mtime_ns for name in ('internal_invoices.js','internal_invoices.css','desk.css','desk.js')),
     }
 
 
@@ -873,7 +878,7 @@ def ensure_appointment_schema() -> None:
         BookingAlert.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarConnection.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarEvent.__table__.create(bind=db.engine, checkfirst=True)
-    for model in (InvoiceSettings,PatientInvoice,InvoiceSequence,InvoiceDelivery):
+    for model in (InvoiceSettings,PatientInvoice,InvoiceSequence,InvoiceDelivery,ReceptionGrant,BillingEvent):
         model.__table__.create(bind=db.engine,checkfirst=True)
     hold_columns = {column["name"] for column in inspect(db.engine).get_columns("appointment_hold")}
     hold_binary_type = "BYTEA" if db.engine.dialect.name == "postgresql" else "BLOB"
@@ -2492,6 +2497,12 @@ def parse_answer_key(raw_value: str) -> dict[str, str]:
             answer_key[secure_filename(filename.strip())] = answer
 
     return answer_key
+
+
+def desk_required():
+    if reception.secretary() and request.endpoint in reception.DESK:
+        return None  # The before-request guard checked the current grant.
+    return admin_required()
 
 
 def admin_required():
@@ -4694,7 +4705,7 @@ def admin_appointments():
 def admin_book_appointment():
     public = request.endpoint == "public_book_appointment"
     if not public:
-        admin_redirect = admin_required()
+        admin_redirect = desk_required()
         if admin_redirect:
             return admin_redirect
     if not secrets.compare_digest(request.form.get("csrf_token", ""), agenda_token()):
@@ -4702,6 +4713,9 @@ def admin_book_appointment():
 
     ensure_appointment_schema()
     starts_at = parse_appointment_slot(request.form.get("slot_start"))
+    return_to = 'reception_day' if reception.secretary() or request.form.get('desk')=='1' else 'admin_appointments'
+    if reception.secretary() and (not starts_at or starts_at<=agenda_now()):
+        return redirect(url_for(return_to,error="Choisissez un créneau futur."))
     week_date = (request.form.get("week_date") or "").strip()
     patient_name = (request.form.get("patient_name") or "").strip()
     patient_email = (request.form.get("patient_email") or "").strip().lower()
@@ -4726,18 +4740,18 @@ def admin_book_appointment():
             return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
 
     if not starts_at or not is_valid_patient_name(patient_name):
-        return redirect(url_for("admin_appointments", date=week_date,
+        return redirect(url_for(return_to, date=week_date,
             error=l10n("Vul de volledige voor- en achternaam in (minstens 5 letters).",
                        "Enter the full first and last name (at least 5 letters).",
                        "Indiquez le prénom et le nom complets (au moins 5 lettres).")))
     if not appointment_slot_is_open(starts_at):
         if public:
             return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
-        return redirect(url_for('admin_appointments', date=week_date,
+        return redirect(url_for(return_to, date=week_date,
                                 error='Ce créneau se situe en dehors des horaires de consultation.'))
     if patient_email and "@" not in patient_email:
         return redirect(url_for(
-            "admin_appointments",
+            return_to,
             date=week_date,
             error=l10n(
                 "Vul een geldig e-mailadres in.",
@@ -4748,7 +4762,7 @@ def admin_book_appointment():
     inami_entry = INAMI_ULTRASOUND_BY_CODE.get(inami_code)
     if inami_entry is None:
         return redirect(url_for(
-            "admin_appointments",
+            return_to,
             date=week_date,
             error=l10n(
                 "Kies een echografieonderzoek uit de lijst.",
@@ -4769,7 +4783,7 @@ def admin_book_appointment():
         if public:
             return jsonify(error=str(error)), 400
         return redirect(url_for(
-            "admin_appointments",
+            return_to,
             date=week_date,
             error=str(error),
         ))
@@ -4778,7 +4792,7 @@ def admin_book_appointment():
         if public:
             return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
         return redirect(url_for(
-            "admin_appointments",
+            return_to,
             date=week_date,
             error=l10n(
                 "Dit tijdstip is net ingenomen. Kies een ander beschikbaar kwartier.",
@@ -4838,6 +4852,8 @@ def admin_book_appointment():
             if patient_invoice:
                 patient_invoice.context_key = appointment_report_key(appointment)
             db.session.delete(hold)
+        if not public and AGENDA_ONLY:
+            reception.event(None, f"Rendez-vous créé · {appointment_report_key(appointment)} · {starts_at}")
         if public and AGENDA_ONLY:
             queued_alert = queue_booking_alert(starts_at)
         db.session.commit()
@@ -4846,7 +4862,7 @@ def admin_book_appointment():
         if public:
             return jsonify(error="Réservation impossible. Veuillez réessayer."), 409
         return redirect(url_for(
-            "admin_appointments",
+            return_to,
             date=week_date,
             error=l10n(
                 "Dit tijdstip kon niet worden vastgelegd. Probeer opnieuw.",
@@ -4863,7 +4879,7 @@ def admin_book_appointment():
         response.headers["Content-Disposition"] = 'inline; filename="confirmation-rendez-vous.pdf"'
         return response
     return redirect(url_for(
-        "admin_appointments",
+        return_to,
         date=week_date,
         success=l10n(
             "De echografieafspraak is ingepland.",
@@ -5706,6 +5722,17 @@ def login():
             )
         elif not user or not user.check_password(password):
             field_errors["password"] = tr("Incorrect email or password.")
+        elif reception.secretary(user):
+            ensure_appointment_schema()
+            grant=reception.grant_for(user)
+            db.session.refresh(user)
+            if grant and user.check_password(password):
+                session.clear()
+                session['reception_generation']=grant.generation
+                record_login_event(user)
+                login_user(user)
+                return redirect(url_for('reception_password' if grant.expires else 'reception_day'))
+            field_errors["password"]="Accès inactif ou code expiré."
         elif AGENDA_ONLY and not user_has_admin_access(user):
             field_errors["password"] = "Ce compte n’est pas autorisé dans l’environnement interne."
         else:
@@ -5821,16 +5848,29 @@ register_historical_dossiers(app, admin_required=admin_required, ensure_schema=e
     csrf_token=agenda_token, now=agenda_now, valid_name=is_valid_patient_name,
     practice_address=APPOINTMENT_PRACTICE_ADDRESS, all_patient_rows=all_internal_patient_rows)
 
-register_appointment_moves(app, admin_required=admin_required, ensure_schema=ensure_appointment_schema,
+register_appointment_moves(app, admin_required=desk_required, ensure_schema=ensure_appointment_schema,
     csrf_token=agenda_token, now=agenda_now, parse_slot=parse_appointment_slot,
     slot_open=appointment_slot_is_open, claim_slot=claim_agenda_slot, record_key=appointment_report_key)
 
-register_appointment_trash(app, admin_required=admin_required, ensure_schema=ensure_appointment_schema,
+register_appointment_trash(app, admin_required=desk_required, ensure_schema=ensure_appointment_schema,
     csrf_token=agenda_token, now=agenda_now, claim_slot=claim_agenda_slot, record_key=appointment_report_key)
 
-register_internal_invoices(app,admin_required=admin_required,ensure_schema=ensure_appointment_schema,
+def billing_gmail():
+    if not reception.secretary():
+        return active_gmail_connection()
+    grant=reception.grant_for(current_user)
+    if not google_oauth_configured() or not grant or not grant.sender_id:
+        return None
+    owner=db.session.get(User,grant.sender_id)
+    connection=db.session.get(GmailConnection,grant.sender_id)
+    if owner and user_has_admin_access(owner) and connection and connection.email.lower()==owner.email.lower():
+        return connection
+
+
+reception.register_access(app,admin_required,agenda_token,ensure_appointment_schema)
+register_internal_invoices(app,exam_labels=PUBLIC_APPOINTMENT_LABELS,slots=bookable_appointment_slots,admin_required=desk_required,ensure_schema=ensure_appointment_schema,
     csrf_token=agenda_token,now=agenda_now,record_key=appointment_report_key,
-    gmail_connection=active_gmail_connection,
+    gmail_connection=billing_gmail,
     send_invoice=lambda **kwargs:send_gmail_invoice(**kwargs))
 
 

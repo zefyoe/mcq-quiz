@@ -4,29 +4,30 @@
   <div id="invoice-unsaved" class="invoice-warning" hidden>Des modifications ne sont pas enregistrées. <button type="button" id="invoice-keep-editing">Continuer la saisie</button><button type="button" id="invoice-discard-close">Fermer sans enregistrer</button></div>
   <div class="invoice-editor-grid">
     <div class="invoice-form-column">
-      <p id="invoice-settings-note" class="invoice-warning"><button type="button" data-invoice-settings>Compléter le cabinet {{ '›' }}</button></p>
+      <p id="invoice-settings-note" class="invoice-warning">{% if secretary %}Coordonnées à compléter par le praticien.{% else %}<button type="button" data-invoice-settings>Compléter le cabinet {{ '›' }}</button>{% endif %}</p>
       <div id="invoice-issued-summary" class="invoice-issued-summary" hidden><span id="invoice-summary-name"></span><strong id="invoice-summary-amount"></strong><p id="invoice-summary-exam"></p></div>
       {% if agenda_only %}
       <p id="invoice-qr-error" class="invoice-warning" hidden></p>
       <a class="invoice-qr-link" id="invoice-payment-qr" target="_blank" rel="noopener noreferrer" hidden>Afficher le QR de la facture ↗</a>
       {% endif %}
+      {% if agenda_only %}<button type="button" id="desk-perform">Confirmer l’examen réalisé</button>{% endif %}
       <nav class="invoice-step-tabs" id="invoice-step-tabs" aria-label="Étapes de facturation"><button type="button" data-invoice-step-tab="patient" aria-current="step"><span>1</span> Patient</button><button type="button" data-invoice-step-tab="exam"><span>2</span> Examen</button><button type="button" data-invoice-step-tab="amounts"><span>3</span> Montants</button></nav>
       <form id="invoice-form" autocomplete="off">
         <fieldset id="invoice-fields"><legend class="invoice-visually-hidden">Patient et examen</legend>
         <section class="invoice-step" data-invoice-step="patient">
           <div class="invoice-fields-grid">
-            <label class="invoice-wide">Prénom et nom<input name="patient_name" maxlength="255" required></label>
+            <label class="invoice-wide">Prénom et nom<input name="patient_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label>
             <label class="invoice-wide">Rue, numéro et boîte<input name="patient_street" maxlength="255" required autocomplete="street-address"></label>
             <label>Code postal<input name="patient_postcode" maxlength="20" required></label><label>Localité<input name="patient_city" maxlength="120" required></label>
-            <label>Pays<input name="patient_country" maxlength="80"></label><label>N° dossier · registre national<input name="national_number" maxlength="15" inputmode="numeric"></label>
+            <label>Pays<input name="patient_country" maxlength="80"></label><label {% if secretary %}hidden{% endif %}>N° dossier · registre national<input name="national_number" maxlength="15" inputmode="numeric"></label>
             <label class="invoice-wide">E-mail du patient<input name="patient_email" type="email" maxlength="254"></label>
           </div>
         </section>
         <section class="invoice-step" data-invoice-step="exam" hidden><div class="invoice-fields-grid">
-            <label>Date de l’examen<input name="examination_date" type="date" required></label>
+            <label>Date de l’examen<input name="examination_date" {% if secretary %}readonly{% endif %} type="date" required></label>
             <label>Code INAMI<select name="billing_code" required><option value="">Choisissez un code</option>{% for item in internal_billing_choices|default(billing_choices) %}<option value="{{ item.code }}">{{ item.code }} · {{ item.label }}</option>{% endfor %}</select></label>
             <label class="invoice-wide">Examen réalisé<textarea name="examination" maxlength="1000" rows="2" required></textarea></label>
-            <details class="invoice-wide invoice-doctor-details"><summary>Médecin</summary><div class="invoice-fields-grid"><label>Radiologue<input name="doctor_name" maxlength="255" required></label><label>N° INAMI<input name="doctor_inami" maxlength="40" required></label><label class="invoice-wide">Prescripteur · facultatif<input name="prescriber_name" maxlength="255"></label></div></details>
+            <details class="invoice-wide invoice-doctor-details"><summary>Médecin</summary><div class="invoice-fields-grid"><label>Radiologue<input name="doctor_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label><label>N° INAMI<input name="doctor_inami" {% if secretary %}readonly{% endif %} maxlength="40" required></label><label class="invoice-wide">Prescripteur · facultatif<input name="prescriber_name" maxlength="255"></label></div></details>
             <label>Mutualité / organisme assureur<input name="mutuality" maxlength="150" required></label>
             <label>Assurabilité vérifiée<select name="insurance_status" required><option value="">À vérifier</option><option value="normal">Normal</option><option value="bim">BIM</option></select></label>
           </div>
@@ -42,18 +43,18 @@
               <p>Reste à payer <strong id="invoice-balance">—</strong></p>
             </div>
           </section>
-          <p class="invoice-issue-note">Reprenez les montants du justificatif. Paiement à 30 jours.</p>
+          <label>Motif du montant · facultatif<input name="reason" maxlength="300"></label><p class="invoice-issue-note">Reprenez les montants du justificatif. Paiement à 30 jours.</p>
         </section>
         </fieldset>
         <div class="invoice-form-actions"><button type="submit" id="invoice-save" formnovalidate>Enregistrer</button><button type="button" class="agenda-primary-action" id="invoice-next">Continuer {{ '→' }}</button><button type="button" class="agenda-primary-action" id="invoice-issue" hidden>Valider et émettre la facture</button></div>
       </form>
-      <section id="invoice-mail-panel" class="invoice-mail-panel" hidden><h3>Envoyer au patient</h3><form id="invoice-mail-form">
+      <details id="invoice-mail-panel" class="desk-detail" hidden><summary>Envoyer la facture</summary><form id="invoice-mail-form">
         <label>Adresse e-mail du destinataire<input type="email" name="recipient" maxlength="254" required></label>
         <label class="invoice-check"><input type="checkbox" name="patient_agreement" value="1" required> Le patient accepte cet envoi et j’ai vérifié l’adresse.</label>
         <label class="invoice-check" id="invoice-resend-check" hidden><input type="checkbox" name="resend_confirmed" value="1"> Je souhaite renvoyer cette facture déjà envoyée.</label>
         <button type="submit" class="agenda-primary-action" id="invoice-send">Envoyer la facture PDF</button>
-      </form><p id="invoice-email-status"></p><button type="button" id="invoice-reset-delivery" hidden>J’ai vérifié Gmail : aucun envoi, réactiver</button></section>
-      <section id="invoice-payment-panel" class="invoice-payment-panel" hidden><h3>Paiement reçu</h3><form id="invoice-payment-form"><label>Date du paiement<input type="date" name="paid_on"></label><button type="submit">Enregistrer</button></form></section>
+      </form><p id="invoice-email-status"></p><button type="button" id="invoice-reset-delivery" hidden>J’ai vérifié Gmail : aucun envoi, réactiver</button></details>
+      {% include '_billing_tracking.html' %}
     </div>
     <aside class="invoice-preview-column" hidden><div class="invoice-preview-toolbar"><h3>Document A4</h3></div>
       <iframe id="invoice-pdf-preview" title="Aperçu de la facture PDF" hidden></iframe>
@@ -84,4 +85,4 @@
   </form>
 </dialog>
 <script type="application/json" id="invoice-catalog">{{ (internal_billing_choices|default(billing_choices))|tojson }}</script>
-<script src="{{ url_for('static', filename='internal_invoices.js', v=invoice_asset_version) }}" data-csrf="{{ csrf_token }}" data-endpoint="{{ url_for('admin_invoice_list') }}"></script>
+<script src="{{ url_for('static', filename='internal_invoices.js', v=invoice_asset_version) }}" data-csrf="{{ csrf_token }}" data-secretary="{{ 1 if secretary else 0 }}" data-endpoint="{{ url_for('admin_invoice_list') }}"></script>

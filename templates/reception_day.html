@@ -1,0 +1,23 @@
+{% from '_agenda_icons.html' import icon %}
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Accueil du jour · {{ practice_short_name }}</title>{% include '_favicon.html' %}
+<link rel="stylesheet" href="{{ url_for('static',filename='admin_new_question.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='appointments.css',v=agenda_app_asset_version) }}"><link rel="stylesheet" href="{{ url_for('static',filename='agenda_app.css',v=agenda_app_asset_version) }}"><link rel="stylesheet" href="{{ url_for('static',filename='internal_invoices.css',v=invoice_asset_version) }}"><link rel="stylesheet" href="/static/desk.css?v={{ invoice_asset_version }}"></head>
+<body class="appointments-page agenda-app-page internal-agenda-page invoice-page">{% include '_agenda_app_chrome.html' %}
+<main class="appointment-shell agenda-app-main desk" id="agenda-main">
+<div class="desk-top"><h1>Accueil du jour</h1><div>{% if not secretary %}<a href="{{ url_for('reception_access') }}">Secrétariat</a>{% endif %}<button class="primary" type="button" data-book>+ Rendez-vous</button></div></div>
+<form class="desk-date"><a href="?date={{ prev }}" aria-label="Jour précédent">‹</a><input aria-label="Date" type="date" name="date" required value="{{ day }}" onchange="this.form.requestSubmit()"><a href="?date={{ next_day }}" aria-label="Jour suivant">›</a><a href="?">Aujourd’hui</a></form>
+<p id="invoice-list-feedback" role="status">{{ request.args.get('error') or request.args.get('success','') }}</p>
+<section id="invoice-list-workspace">{% include '_desk_rows.html' %}</section>
+<dialog id="desk-schedule">
+<form method="post" action="{{ url_for('admin_book_appointment') }}" data-move="{{ url_for('admin_move_appointment') }}" data-trash="{{ url_for('admin_trash_appointment') }}" data-slots="{{ url_for('reception_slots') }}">
+<header class="desk-top"><h2>Rendez-vous</h2><button type="button" data-close aria-label="Fermer">×</button></header>
+<p id="desk-patient"></p><p id="desk-error" role="alert"></p>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="desk" value="1">
+<label>Date<input required type="date" name="week_date" min="{{ today }}" value="{{ [day,today]|max }}"></label>
+<label>Créneau<select required name="slot_start"></select></label>
+<fieldset><label>Examen<select required name="inami_code"><option value="">Choisir un examen</option>{% for code in billing_choices %}<option value="{{ code.code }}">{{ code.label }}</option>{% endfor %}</select></label>
+<label>Prénom et nom<input name="patient_name" required maxlength="255"></label><label>Téléphone<input type="tel" name="patient_phone" maxlength="80"></label><label>E-mail<input type="email" name="patient_email" maxlength="254"></label></fieldset>
+<button type="submit" class="primary">Confirmer</button><button type="button" data-trash-button>Annuler le rendez-vous</button>
+</form></dialog>
+</main>
+{% include '_invoice_editor.html' %}
+<script src="{{ url_for('static',filename='desk.js',v=invoice_asset_version) }}"></script></body></html>

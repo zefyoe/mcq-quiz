@@ -15,6 +15,11 @@ from invoice_pdf import create_invoice_pdf
 from pypdf import PdfReader
 from report_mail import ReportMailError
 
+class PracticeClock(datetime):
+ @classmethod
+ def now(cls, tz=None):return cls(2026,12,2,9,tzinfo=tz)
+clock=patch('app.datetime',PracticeClock)
+clock.start()
 app.config['TESTING']=True
 base='/admin/appointments/invoices'
 try:
@@ -189,7 +194,7 @@ try:
   assert post(url+'/delivery/reset',verified_not_sent='0').status_code==400
   assert post(url+'/delivery/reset',verified_not_sent='1').status_code==200
  current=owner.get(url).json['invoice']
- assert post(url+'/payment',revision=current['revision'],paid_on=current['invoice_date']).status_code==200
+ assert post(url+'/payment',revision=current['revision'],paid_on=current['invoice_date'],method='bank').status_code==200
  assert owner.get(url+'/qr').status_code == 409
  assert post(url+'/payment',revision=current['revision'],paid_on='').status_code==409
  # One person can have different exams/invoices. Historical records remain billable.
@@ -245,6 +250,80 @@ try:
   assert fragment.json['html'].count('class="invoice-patient-card"')==expected
  assert 'Patient Fictif' in owner.get(base+'?status=paid&fragment=1').json['html']
  assert 'Patient Futur' not in owner.get(base+'?status=paid&fragment=1').json['html']
+ # Personal grant, least privilege, delegation and audit with simulated Gmail.
+ root='/admin/appointments';access=root+'/access';desk=root+'/desk'
+ assert anon.get(desk).status_code==302
+ staff=app.test_client()
+ invitation=post(access,action='invite')
+ assert invitation.headers['Cache-Control']=='private, no-store'
+ code=re.search('<output>([^<]+)</output>',invitation.text)[1]
+ assert staff.post('/login',data=dict(email='sec@wirc.be',password=code)).location.endswith('/activation')
+ assert staff.get(base).location.endswith('/activation')
+ assert staff.get(root+'/activation').status_code==200
+ with staff.session_transaction() as session:desk_token=session['agenda_token']
+ def staff_post(path,**fields):
+  return staff.post(path,data=dict(csrf_token=desk_token,**fields))
+ password=uuid.uuid4().hex
+ assert staff_post(root+'/activation',password=password,confirm=password).location.endswith('/desk')
+ assert app.test_client().post('/login',data=dict(email='sec@wirc.be',password=code)).status_code==200
+ assert app.test_client().post('/login',data=dict(email='sec@wirc.be',password=password)).location.endswith('/desk')
+ for path in (access,base+'/settings',root+'/trash',root+'/report'):
+  assert staff.get(path).status_code==403,path
+ assert staff.get(base).status_code==200
+ assert staff.post(url+'/flow').status_code==400
+ assert staff_post(base,historical_id=hid).status_code==403
+ page=staff.get(desk+'?date=2026-11-14')
+ assert page.status_code==200 and 'Envoyer le reçu' in page.text and 'Afficher le QR' in page.text
+ assert 'national_number' not in staff.get(url).json['invoice']['data']
+ assert not staff.get(url).json['gmail_ready']
+ assert post(access,action='delegate').status_code==200
+ assert staff.get(url).json['gmail_ready']
+ def rev(path):return staff.get(path).json['invoice']['revision']
+ assert staff_post(url+'/payment',revision=rev(url),paid_on='',reason='Test').status_code==409
+ assert post(url+'/payment',revision=rev(url),paid_on='').status_code==409
+ assert post(url+'/payment',revision=rev(url),paid_on='',reason='Erreur de saisie').status_code==200
+ assert staff_post(url+'/payment',revision=rev(url),paid_on=current['invoice_date']).status_code==400
+ assert staff_post(url+'/payment',revision=rev(url),paid_on=current['invoice_date'],method='cash').status_code==200
+ assert staff_post(url+'/flow',revision=rev(url),field='insurer',value='received').status_code==200
+ assert staff_post(url+'/flow',revision=rev(url),field='insurer',value='pending',reason='Test').status_code==400
+ with patch('internal_invoices.send_gmail_message',return_value='fake') as receipt:
+  assert staff_post(url+'/receipt',revision=rev(url),**mail).json['invoice']['data']['receipt']=='sent'
+  assert staff_post(url+'/receipt',revision=rev(url),**mail).status_code==409
+  assert receipt.call_count==1 and inv['number'] in receipt.call_args.kwargs['body']
+ events=staff.get(url+'/history').json['entries']
+ assert any(e['actor']=='sec@wirc.be' and 'Espèces' in e['message'] for e in events)
+ assert any('Erreur de saisie' in e['message'] and e['actor']=='y@bymed.be' for e in events)
+ assert any('Patient ' in e['message'] and '→' in e['message'] for e in events)
+ assert staff_post(future_url+'/flow',revision=rev(future_url),field='performed',value='yes').status_code==400
+ with app.app_context():
+  test=Appointment(starts_at=datetime(2026,11,14,10),patient_name='Patient Balie',patient_email='',appointment_type='459712',inami_code='459712')
+  db.session.add(test);db.session.commit();test_id=test.id
+ draft=staff_post(base,appointment_id=test_id).json['invoice']
+ path=base+'/'+draft['id']
+ assert staff_post(path,revision=rev(path),**payload).status_code==200
+ assert staff_post(path+'/issue',revision=rev(path)).status_code==400
+ assert staff_post(path+'/flow',revision=rev(path),field='performed',value='yes').status_code==200
+ assert 'À facturer <b>1' in staff.get(desk+'?date=2026-11-14').text
+ assert staff_post(path+'/issue',revision=rev(path)).status_code==200
+ assert staff_post(path+'/flow',revision=rev(path),field='collection',value='later').status_code==200
+ assert 'Envoyer la facture' in staff.get(desk+'?date=2026-11-14&fragment=1').json['html']
+ free=staff.get(desk+'/slots?date=2026-12-03').json['slots']
+ assert staff_post(root+'/book',slot_start=free[0],week_date='2026-12-03',patient_name='Test Agenda',inami_code='459712').location.startswith(desk)
+ assert 'Test Agenda' in staff.get(desk+'?date=2026-12-03').text
+ def desk_booking():
+  with app.app_context():
+   record=Appointment.query.filter_by(patient_name='Test Agenda').one()
+   return dict(appointment_id=record.id,expected_start=record.starts_at.isoformat(),expected_key=appointment_report_key(record),move_token=str(uuid.uuid4()))
+ assert staff_post(root+'/move',target_start=free[1],**desk_booking()).status_code==200
+ assert staff_post(root+'/trash',**desk_booking()).status_code==200
+ assert 'Test Agenda' not in staff.get(desk+'?date=2026-12-03').text
+ with patch.object(PracticeClock,'now',return_value=datetime(2027,1,1)):
+  assert 'Échéance dépassée <b>0' in staff.get(desk).text
+ with patch.object(PracticeClock,'now',return_value=datetime(2027,1,2)):
+  assert 'Échéance dépassée <b>2' in staff.get(desk).text
+ assert post(access,action='disable').status_code==200
+ assert staff.get(desk).location.endswith('/login')
+ print('PASS: Accueil, restricted account activation and revocation, delegated receipt, payment corrections, history, performed exams and desk bookings.')
  # Optional local preview is synthetic; provider remains unavailable for real sending.
  if '--pdf-example' in sys.argv:
   example_data=dict(inv['data'],_example=True)
@@ -262,4 +341,5 @@ try:
  print('PASS: private patient search (repeat exams, historical dossiers, reservations, matching existing invoices), draft deduplication, editable patient amount, BIM/supplement guards, immutable numbered PDF, 30-day due date, provider settings snapshots, future exam guard, Gmail idempotency/uncertain-send recovery, payment tracking and move continuity.')
 finally:
  with app.app_context():db.session.remove();db.engine.dispose()
+ clock.stop()
  fixture.cleanup()

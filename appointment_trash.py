@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import load_only
 
 from appointment_moves import is_empty_legacy_claim
+import reception
 from models import db, Appointment, AppointmentHold, AppointmentReport, AppointmentPatientDetails, InternalRegisterExclusion, AppointmentTrash, PatientInvoice
 
 
@@ -93,6 +94,13 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
                 return result
             if record is None or record.starts_at!=expected or record_key(record)!=key:
                 return fail("Ce rendez-vous a changé. Actualisez l’agenda avant de le retirer.")
+            invoice=PatientInvoice.query.filter_by(context_key=key).with_for_update().first()
+            if reception.secretary() and AppointmentReport.query.filter_by(context_key=key).first():
+                return fail('Contactez le praticien pour ce rendez-vous.')
+            if invoice and (invoice.state=='issued' or json.loads(invoice.data_json).get('performed')) and reception.secretary():
+                return fail("Examen réalisé ou facturé. Contactez le praticien.")
+            if invoice:
+                reception.event(invoice,f"Rendez-vous retiré · {expected}")
             if aid:
                 source_claim=AppointmentHold.query.filter_by(starts_at=expected).with_for_update().first()
                 if source_claim:
@@ -164,11 +172,12 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
                 record.prescription_data=row.prescription_data
             db.session.flush()
             new_key=record_key(record)
+            invoice=PatientInvoice.query.filter_by(context_key=row.context_key).with_for_update().first()
+            if invoice:reception.event(invoice,"Rendez-vous rétabli")
             if new_key!=row.context_key:
                 report=AppointmentReport.query.filter_by(context_key=row.context_key).with_for_update().first()
                 details=db.session.get(AppointmentPatientDetails,row.context_key)
                 exclusion=db.session.get(InternalRegisterExclusion,row.context_key)
-                invoice=PatientInvoice.query.filter_by(context_key=row.context_key).with_for_update().first()
                 for item in (report,details,exclusion,invoice):
                     if item:
                         item.context_key=new_key

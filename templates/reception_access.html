@@ -1,0 +1,20 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secrétariat · WIRC</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='desk.css',v=invoice_asset_version) }}"></head>
+<body class="desk-access"><main class="desk"><a href="{{ url_for('logout' if activation else 'reception_day') }}">‹ {{ 'Quitter' if activation else 'Accueil du jour' }}</a>
+<h1>Secrétariat</h1><p>sec@wirc.be</p>
+<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% if activation %}
+<p role="status">{{ error }}</p>
+<label>Mot de passe personnel · 14 caractères minimum<input name="password" type="password" autocomplete="new-password" minlength="14" required></label>
+<label>Confirmer<input name="confirm" type="password" autocomplete="new-password" minlength="14" required></label><button class="primary">Activer mon accès</button>
+{% else %}
+<p>{{ 'Invitation en attente' if grant and grant.expires else 'Accès actif' if grant else 'Accès inactif' }} · Agenda et factures uniquement</p>
+{% if code %}<p>Code affiché une seule fois, valable 24 h. À remettre en privé et à saisir comme mot de passe sur « Log in ».</p><output>{{ code }}</output>{% endif %}
+<button class="primary" name="action" value="invite" {% if grant %}onclick="return confirm('Remplacer le mot de passe et retirer la délégation Gmail ?')"{% endif %}>{{ 'Renouveler le code' if grant else 'Créer un code d’activation' }}</button>
+{% if grant %}
+<button name="action" value="disable" onclick="return confirm('Retirer immédiatement cet accès ?')">Désactiver</button>
+<h2>Factures et reçus</h2>
+{% if sender %}<p>Envoi autorisé via {{ sender.email }}</p><button name="action" value="revoke">Retirer l’autorisation</button>
+{% else %}<p>Envoi désactivé. Une connexion Gmail active est nécessaire.</p><button name="action" value="delegate">Autoriser l’envoi via {{ current_user.email }}</button>{% endif %}
+{% endif %}
+{% endif %}</form></main></body></html>

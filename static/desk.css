@@ -1,0 +1,44 @@
+.desk { color:#203e38; font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+.desk * { box-sizing:border-box }
+.desk h1,.desk h2 { margin:0; letter-spacing:-.035em }
+.desk h1 { font-size:clamp(24px,3vw,34px) }
+.desk h2 { font-size:19px }
+.desk button,.desk a,.desk input,.desk select { display:inline-flex; align-items:center; justify-content:center; background:white; color:#215f52; text-decoration:none; border:1px solid #d5e3dd; border-radius:12px; min-height:44px; padding:9px 14px; font:600 14px/1.35 system-ui; cursor:pointer }
+.desk .primary { background:#176b60; color:white; border-color:transparent }
+.desk :is(a,button):hover { background:#e6f2ec;color:#164e43 }
+.desk input,.desk select { font-size:16px; min-width:0; max-width:100%; font-weight:450 }
+.desk-top,.desk-date,.desk-top>div,.desk-list header,.desk-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+.desk-top,.desk-list header { justify-content:space-between }
+.desk-date { margin:20px 0 }
+.desk-date a { min-width:44px }
+.desk-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,25%); gap:20px; align-items:start }
+.desk-list,.desk-close,.desk-access main,.desk dialog { background:#fff; border:1px solid #dce6e1; border-radius:20px; box-shadow:0 6px 24px #25473a08; min-width:0 }
+.desk-list header,.desk-empty,.desk-close { padding:20px }
+.desk-list article { display:grid; grid-template-columns:58px minmax(0,1fr) auto; align-items:center; gap:14px; padding:16px 20px; border-top:1px solid #e6ece8 }
+.desk-list time { font-size:18px; font-variant-numeric:tabular-nums; font-weight:650 }
+.desk-info { overflow-wrap:anywhere }
+.desk-info button { padding:0; border:0; text-align:left; min-height:32px; font-size:17px; color:#182f2b; max-width:100% }
+.desk span { display:block; font-size:14px; color:#576b65 }
+.desk small { display:inline-block; background:#f0f5f2; padding:4px 8px; border-radius:8px; margin-top:6px; color:#36594e }
+.desk-actions .primary { min-width:174px }
+.desk-close details { border-top:1px solid #e6ece8; margin-top:14px }
+.desk-close summary { cursor:pointer; padding:14px 0 4px; font-weight:600 }
+.desk-close b { float:right; color:#774719; background:#fff2df; padding:2px 9px; border-radius:10px }
+.desk-close button { display:block; width:100%; margin-top:8px; text-align:left; overflow-wrap:anywhere }
+.desk dialog,.desk-access main { width:min(460px,94vw); padding:24px; color:#203e38 }
+.desk dialog::backdrop { background:#152e2866 }
+.desk fieldset { padding:0; margin:0; border:0; min-width:0 }
+.desk label { display:grid; gap:4px; margin-bottom:12px }
+.desk label :is(input,select) { width:100% }
+.desk-access { margin:0; background:#f3f6f4 }
+.desk-access main { margin:6vh auto }
+.desk-access h1,.desk-access h2 { margin-top:22px }
+.desk-access output { display:block; padding:12px; background:#ebf6f1; font:16px monospace; user-select:all; overflow-wrap:anywhere }
+.desk-access button { margin-top:10px }
+@media(max-width:1120px){.desk-grid{grid-template-columns:1fr}}
+@media(max-width:720px){.desk-list article{grid-template-columns:52px minmax(0,1fr);padding:16px}.desk-actions{grid-column:1/-1}.desk-actions .primary{flex:1;min-width:0}.desk-date{gap:4px}.desk-date input{flex:1}.desk-date a{padding:8px}}
+.desk form.desk-date { flex-direction:row; flex-wrap:nowrap; justify-content:flex-start }
+.desk form.desk-date input { width:166px; max-width:166px; padding-inline:6px }
+.desk .desk-top button,.desk .desk-list button,.desk .desk-actions a { margin:0 }
+.desk-info > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+@media(max-width:370px){.desk form.desk-date { flex-wrap:wrap }.desk form.desk-date input { min-width:140px }}

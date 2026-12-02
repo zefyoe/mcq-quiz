@@ -329,3 +329,18 @@ class QuestionProgress(db.Model):
     __table_args__ = (
         db.UniqueConstraint("user_id", "question_key", name="uq_question_progress_user_key"),
     )
+
+
+class ReceptionGrant(db.Model):
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), primary_key=True)
+    generation = db.Column(db.String(64), nullable=False)
+    expires = db.Column(db.DateTime)
+    sender_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+
+
+class BillingEvent(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_id = db.Column(db.String(36), index=True)
+    actor = db.Column(db.String(255), nullable=False)
+    stamp = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    message = db.Column(db.Text, nullable=False)

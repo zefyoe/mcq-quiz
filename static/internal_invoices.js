@@ -7,7 +7,7 @@
   const searchSheet=$('invoice-patient-sheet');
   const steps=['patient','exam','amounts'];let currentStep='patient';
   let invoice=null, dirty=false, busy=false, settingsRevision=0, gmailReady=false, attempt=null, missingSettings=[];
-  let listChanged=false;
+  let listChanged=false, opening=false;
   let listController=null,listVersion=0;
   let settingsDirty=false,settingsSaving=false;
   const currency=cents=>new Intl.NumberFormat('fr-BE',{style:'currency',currency:'EUR'}).format(cents/100);
@@ -72,17 +72,21 @@
     $('invoice-resend-check').hidden=invoice.email_state!=='sent';
     $('invoice-mail-form').elements.resend_confirmed.required=invoice.email_state==='sent';
     $('invoice-reset-delivery').hidden=!['sending','uncertain'].includes(invoice.email_state);
-    $('invoice-payment-form').elements.paid_on.value=invoice.paid_on;
+    tracking(issued);
     $('invoice-download').href=invoice.pdf_url+'?download=1';
     if($('invoice-open-pdf'))$('invoice-open-pdf').href=invoice.pdf_url;
     amounts();
   }
-  async function open(id) {
+  async function open(id,focus) {
     if(busy)return;
     const result=await request(base+'/'+encodeURIComponent(id));
     invoice=result.invoice;gmailReady=result.gmail_ready;missingSettings=result.missing||[];attempt=null;currentStep='patient';
     editor.classList.remove('has-preview');editor.querySelector('.invoice-preview-column').hidden=true;
     form.reset();
+    for(const node of [pay,receipt,insurer,$('receipt-review')])node.reset();
+    editor.querySelectorAll('details').forEach(d=>d.open=false);
+    $('desk-events').replaceChildren();
+    receipt.elements.recipient.value=invoice.last_recipient||invoice.data.patient_email||'';
     for(const [name,value] of Object.entries(invoice.data))if(form.elements.namedItem(name))form.elements.namedItem(name).value=value??'';
     for(const name of ['patient','insurance']){form.elements[name+'_amount'].value=(invoice.data[name+'_cents']/100).toFixed(2);}
     $('invoice-mail-form').reset();$('invoice-mail-form').elements.recipient.value=invoice.last_recipient || invoice.data.patient_email || '';
@@ -90,7 +94,14 @@
     $('invoice-unsaved').hidden=true;dirty=false;feedback('');state();
     if(!editor.open)editor.showModal();
     if(invoice.state==='issued')showPdf();
-    if(invoice.state==='draft')form.elements.patient_name.focus();
+    if(invoice.state==='draft'){
+      if(focus==='issue')selectStep('amounts',true);
+      else if(focus==='perform')$('desk-perform').focus();
+      else (focus==='address'||staff?form.elements.patient_street:form.elements.patient_name).focus();
+    }else{
+      const panel=$(({payment:invoice.data.patient_cents?'invoice-payment-panel':'insurer-panel',mail:'invoice-mail-panel',review:'receipt-panel',receipt:'receipt-panel'})[focus]);
+      if(panel&&!panel.hidden){panel.open=true;panel.scrollIntoView({block:'nearest'});}
+    }
   }
   function close(force=false){if(busy)return;if(dirty&&!force){$('invoice-unsaved').hidden=false;return;}editor.close();invoice=null;dirty=false;preview.removeAttribute('src');if(listChanged && document.body.classList.contains('invoice-page')){listChanged=false;refreshList();}}
   async function refreshList(url=location.href,replaceUrl=false){
@@ -117,7 +128,7 @@
   async function save() {
     if(invoice.state!=='draft')return;
     const data=new FormData(form);data.set('csrf_token',csrf);data.set('revision',invoice.revision);
-    const result=await request(base+'/'+invoice.id,data);invoice=result.invoice;dirty=false;listChanged=true;state();feedback('Brouillon enregistré.');
+    const result=await request(base+'/'+invoice.id,data);invoice=result.invoice;form.elements.reason.value='';dirty=false;listChanged=true;state();feedback('Brouillon enregistré.');
   }
   async function run(action){if(busy)return;busy=true;editor.setAttribute('aria-busy','true');editor.querySelector('[data-invoice-close]').disabled=true;editor.querySelector('.invoice-editor-grid').inert=true;for(const id of ['invoice-save','invoice-issue','invoice-preview-button'])$(id).disabled=true;
     try{await action();}catch(error){feedback(error.message,true);}finally{busy=false;editor.removeAttribute('aria-busy');editor.querySelector('[data-invoice-close]').disabled=false;editor.querySelector('.invoice-editor-grid').inert=false;for(const id of ['invoice-save','invoice-issue','invoice-preview-button'])$(id).disabled=false;}
@@ -128,7 +139,12 @@
   $('invoice-preview-button').addEventListener('click',()=>run(async()=>{if(invoice.state==='draft')await save();showPdf();}));
   $('invoice-print').addEventListener('click',()=>{try{preview.contentWindow.focus();preview.contentWindow.print();}catch(error){window.open(invoice.pdf_url,'_blank','noopener');}});
   $('invoice-issue').addEventListener('click',()=>{const invalid=form.querySelector('input:invalid,select:invalid,textarea:invalid');if(invalid){selectStep(invalid.closest('[data-invoice-step]').dataset.invoiceStep);const disclosure=invalid.closest('details');if(disclosure)disclosure.open=true;invalid.reportValidity();return;}run(async()=>{
-    await save();const result=await request(base+'/'+invoice.id+'/issue',body({revision:invoice.revision}));
+    await save();
+    if($('desk-perform')&&!invoice.data.performed){
+      if(!confirm('Confirmez-vous que cet examen a été réalisé ?'))return;
+      await track('flow',{field:'performed',value:'yes'});
+    }
+    const result=await request(base+'/'+invoice.id+'/issue',body({revision:invoice.revision}));
     invoice=result.invoice;listChanged=true;dirty=false;state();showPdf();feedback('Facture émise : '+invoice.number+'. Le document est figé.');
   });});
   $('invoice-mail-form').addEventListener('submit',event=>{event.preventDefault();run(async()=>{
@@ -142,7 +158,95 @@
     }finally{if(invoice.email_state!=='sending'&&invoice.email_state!=='uncertain')$('invoice-send').disabled=!gmailReady;}
   });});
   $('invoice-reset-delivery').addEventListener('click',()=>run(async()=>{const result=await request(base+'/'+invoice.id+'/delivery/reset',body({verified_not_sent:'1'}));invoice=result.invoice;attempt=null;state();feedback('Envoi réactivé après votre vérification.');}));
-  $('invoice-payment-form').addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await request(base+'/'+invoice.id+'/payment',body({paid_on:event.target.elements.paid_on.value,revision:invoice.revision}));invoice=result.invoice;listChanged=true;state();feedback(invoice.paid_on?'Paiement patient enregistré.':'Marquage du paiement retiré.');});});
+  const staff=script.dataset.secretary==='1';
+  const pay=$('invoice-payment-form'),receipt=$('receipt-form'),insurer=$('insurer-form');
+  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Brussels'}).format(new Date());
+  function tracking(issued){
+    const d=invoice.data, paid=!!invoice.paid_on, uncertain=['sending','uncertain'].includes(d.receipt);
+    if($('desk-perform')){
+      $('desk-perform').hidden=issued||d.examination_date>today()||(staff&&d.performed);
+      $('desk-perform').textContent=d.performed?'Examen réalisé · Corriger':'Confirmer l’examen réalisé';
+      if(!issued&&d.performed)$('invoice-document-meta').textContent='Brouillon · Examen réalisé';
+    }
+    if(staff){
+      $('invoice-reset-delivery').hidden=true;
+      if(!gmailReady)$('invoice-email-status').textContent='Autorisation Gmail du praticien nécessaire.';
+    }
+    $('invoice-payment-panel').hidden=!issued||!d.patient_cents;
+    $('payment-title').textContent=paid?'Patient · Réglé le '+invoice.paid_on.split('-').reverse().join('/'):'Patient · '+currency(d.patient_cents)+' à régler';
+    pay.hidden=staff&&paid;
+    pay.elements.paid_on.min=invoice.invoice_date;
+    pay.elements.paid_on.max=today();
+    pay.elements.paid_on.value=invoice.paid_on||today();
+    pay.elements.method.value=d.method||'';
+    pay.elements.reason.required=paid;
+    $('payment-reason').hidden=$('payment-reverse').hidden=!paid;
+    $('payment-confirm').textContent=paid?'Corriger le paiement':'Confirmer la réception';
+    $('desk-mode').hidden=paid;
+    $('desk-collection').value=d.collection||'desk';
+    $('receipt-panel').hidden=!paid;
+    $('receipt-title').textContent=d.receipt==='sent'?'Reçu envoyé':'Envoyer le reçu';
+    receipt.hidden=uncertain||d.receipt==='sent'||!gmailReady;
+    $('receipt-review').hidden=staff||!uncertain;
+    $('receipt-status').textContent=uncertain?'Envoi à vérifier dans Gmail par le praticien.':d.receipt==='sent'?'Reçu confié à Gmail.':gmailReady?'':'Connexion ou délégation Gmail nécessaire.';
+    $('insurer-panel').hidden=!issued||!d.insurance_cents;
+    insurer.elements.value.value=d.insurer||'pending';
+    insurer.hidden=staff&&d.insurer==='received';
+    $('insurer-title').textContent='Mutualité · '+insurer.elements.value.selectedOptions[0].textContent;
+    $('desk-history').open=false;
+  }
+  async function track(endpoint,fields){
+    const result=await request(base+'/'+invoice.id+'/'+endpoint,body({revision:invoice.revision,...fields}));
+    invoice=result.invoice;listChanged=true;state();feedback('Enregistré.');
+  }
+  $('desk-perform')?.addEventListener('click',()=>run(async()=>{
+    const undo=invoice.data.performed;
+    const reason=undo?prompt('Motif de correction'):'';
+    if(undo&&!reason?.trim())return;
+    if(dirty)await save();
+    await track('flow',{field:'performed',value:undo?'no':'yes',reason});
+    if(!undo)feedback('Examen réalisé. Vous pouvez émettre la facture.');
+  }));
+  $('desk-collection').onchange=e=>run(async()=>{
+    try{await track('flow',{field:'collection',value:e.target.value});}
+    catch(error){e.target.value=invoice.data.collection||'desk';throw error;}
+    if(invoice.data.collection==='later')$('invoice-mail-panel').open=true;
+  });
+  pay.onsubmit=e=>{e.preventDefault();run(async()=>{
+    await track('payment',Object.fromEntries(new FormData(pay)));
+    pay.elements.reason.value='';
+    $('invoice-payment-panel').open=false;$('receipt-panel').open=true;
+    feedback('Paiement patient confirmé.');
+  });};
+  $('payment-reverse').onclick=()=>{
+    if(pay.elements.reason.reportValidity()&&confirm('Annuler le règlement enregistré ?'))
+      run(()=>track('payment',{paid_on:'',reason:pay.elements.reason.value}));
+  };
+  insurer.onsubmit=e=>{e.preventDefault();run(async()=>{
+    await track('flow',{field:'insurer',...Object.fromEntries(new FormData(insurer))});
+    insurer.elements.reason.value='';
+  });};
+  receipt.onsubmit=e=>{e.preventDefault();run(async()=>{
+    await track('receipt',{patient_agreement:'1',recipient:receipt.elements.recipient.value});
+    receipt.querySelector('[type=checkbox]').checked=false;
+    feedback($('receipt-status').textContent,invoice.data.receipt!=='sent');
+  });};
+  $('receipt-review').onsubmit=e=>{e.preventDefault();run(()=>track('receipt',Object.fromEntries(new FormData(e.target))));};
+  $('desk-history').ontoggle=async()=>{
+    if(!$('desk-history').open||!invoice)return;
+    const current=invoice, list=$('desk-events');list.textContent='Chargement…';
+    try{
+      const result=await request(base+'/'+current.id+'/history');
+      if(invoice!==current)return;
+      list.replaceChildren();
+      for(const row of result.entries){
+        const li=document.createElement('li'),meta=document.createElement('small');
+        meta.textContent=row.stamp+' · '+row.actor;
+        li.append(meta,document.createTextNode(row.message));list.append(li);
+      }
+      if(!result.entries.length)list.textContent='Aucune opération enregistrée depuis la mise en place du suivi.';
+    }catch(error){if(invoice===current)list.textContent=error.message;}
+  };
   async function openSettings(){const result=await request(base+'/settings');settingsForm.reset();settingsRevision=result.revision;
     for(const [name,value]of Object.entries(result.settings))if(settingsForm.elements.namedItem(name))settingsForm.elements.namedItem(name).value=value??'';
     settingsForm.elements.default_patient_amount.value=(result.settings.default_patient_cents/100).toFixed(2);
@@ -168,21 +272,31 @@
     const existing=event.target.closest('[data-invoice-open]');
     const create=event.target.closest('[data-invoice-create], [data-invoice-current-patient]');
     if(!settings&&!existing&&!create)return;
+    if(opening)return;opening=true;
     event.preventDefault();const clicked=settings||existing||create;clicked.disabled=true;
     try{
       if(settings){await openSettings();return;}
-      if(existing){searchSheet?.close();await open(existing.dataset.invoiceOpen);return;}
+      if(existing){searchSheet?.close();await open(existing.dataset.invoiceOpen,existing.dataset.focus);return;}
       let fields={source_key:create.dataset.sourceKey,appointment_id:create.dataset.invoiceAppointment,reservation_start:create.dataset.invoiceReservation,historical_id:create.dataset.invoiceHistorical};
       if(create.hasAttribute('data-invoice-current-patient')){const context=$('report-form');fields={appointment_id:context.elements.appointment_id.value,reservation_start:context.elements.reservation_start.value};}
       const result=await request(base,body(fields));listChanged=true;
       searchSheet?.close();
       if(!$('report-modal')?.hidden)$('report-close')?.click();
-      await open(result.invoice.id);
+      await open(result.invoice.id,create.dataset.focus);
     }catch(error){if(editor.open)feedback(error.message,true);else{let box=$('invoice-list-feedback')||$('availability-feedback');if(box){box.hidden=false;box.textContent=error.message;}}}
-    finally{clicked.disabled=false;}
+    finally{clicked.disabled=false;opening=false;}
   });
   window.addEventListener('beforeunload',event=>{if(editor.open&&dirty){event.preventDefault();event.returnValue='';}});
   const patientSearch=$('invoice-patient-search-form');
+  if($('desk-schedule')){
+    const sync=()=>{
+      if(document.hidden||document.querySelector('dialog[open], .desk-close details[open]')||
+         $('invoice-list-workspace').contains(document.activeElement))return;
+      refreshList();
+    };
+    setInterval(sync,60000);
+    document.addEventListener('visibilitychange',sync);
+  }
   if(patientSearch){
     const workspace = $('invoice-list-workspace');
     let polling = false;
