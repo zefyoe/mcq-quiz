@@ -174,11 +174,16 @@ try:
             db.session.delete(db.session.get(AppointmentSlotOverride,afternoon));db.session.commit()
         assert 'name="insurance_status"' not in opened.text
         assert 'Statut du patient<select name="insurance_status"' not in internal.text
-        assert re.findall(r'data-slot-choice="([^"]+)"',opened.text)==re.findall(r'data-slot="([^"]+)"',opened.text)
+        partial = public.get(week_url + "&fragment=1", base_url=base)
+        assert 'booking-form' not in partial.text and 'data-slot-choice=' not in opened.text
+        assert re.findall(r'data-slot="([^"]+)"', partial.text) == visible_slots()
         csrf=re.search(r'name="csrf_token" value="([^"]+)"',opened.text)[1]
         booked=public.post('/agenda/book',base_url=base,data=dict(csrf_token=csrf,slot_start=thursday.isoformat(),
             patient_name='PATIENT FICTIF WIRC',inami_code='459712'))
         assert booked.status_code==200 and booked.mimetype=='application/pdf'
+        conflict = public.post('/agenda/book', base_url=base, data=dict(csrf_token=csrf,
+            slot_start=thursday.isoformat(), patient_name='AUTRE PATIENT', inami_code='459712'))
+        assert conflict.status_code == 409 and conflict.json['slot_unavailable']
         assert 'Adresse fictive WIRC' in PdfReader(io.BytesIO(booked.data)).pages[0].extract_text()
         assert 'PATIENT FICTIF WIRC' not in public.get('/agenda?date='+thursday.date().isoformat(),base_url=base).text
         with app.app_context():

@@ -3899,7 +3899,15 @@ def public_booking_releases_in_pairs():
     return settings.release_in_pairs if settings is not None else not AGENDA_ONLY
 
 
-def bookable_appointment_slots(day, availability_overrides=None, *, release_in_pairs=None):
+def public_occupancy(start, end):
+    appointments = db.session.query(Appointment.starts_at, Appointment.duration_minutes).filter(
+        Appointment.starts_at >= start - timedelta(hours=1), Appointment.starts_at < end).all()
+    holds = {stamp for stamp, in db.session.query(AppointmentHold.starts_at).filter(
+        AppointmentHold.starts_at >= start, AppointmentHold.starts_at < end)}
+    return appointments, holds
+
+
+def bookable_appointment_slots(day, availability_overrides=None, *, release_in_pairs=None, occupancy=None):
     """Return free public slots, optionally limited to the first adjacent pair."""
     if release_in_pairs is None:
         release_in_pairs = public_booking_releases_in_pairs()
@@ -3911,12 +3919,10 @@ def bookable_appointment_slots(day, availability_overrides=None, *, release_in_p
     candidates = set(range(window[0], window[1], APPOINTMENT_SLOT_MINUTES)) if window else set()
     candidates.update(stamp.hour * 60 + stamp.minute for stamp, is_open in availability_overrides.items()
                       if stamp.date() == day and is_open)
-    appointments = Appointment.query.filter(
-        Appointment.starts_at >= datetime.combine(day, time.min) - timedelta(hours=1),
-        Appointment.starts_at < datetime.combine(day + timedelta(days=1), time.min)).all()
-    holds = {hold.starts_at for hold in AppointmentHold.query.filter(
-        AppointmentHold.starts_at >= datetime.combine(day, time.min),
-        AppointmentHold.starts_at < datetime.combine(day + timedelta(days=1), time.min)).all()}
+    if occupancy is None:
+        start = datetime.combine(day, time.min)
+        occupancy = public_occupancy(start, start + timedelta(days=1))
+    appointments, holds = occupancy
     visible_slots = []
     now = agenda_now()
     for minute in sorted(candidates):
@@ -4045,7 +4051,7 @@ def agenda_token():
 
 
 def slot_is_booked(starts_at):
-    nearby = Appointment.query.filter(
+    nearby = db.session.query(Appointment.starts_at, Appointment.duration_minutes).filter(
         Appointment.starts_at < starts_at + timedelta(minutes=10),
         Appointment.starts_at > starts_at - timedelta(minutes=60),
     ).all()
@@ -4083,41 +4089,37 @@ def public_agenda():
         selected_date = default_appointment_date()
     start = get_appointment_week_start(selected_date)
     end = start + timedelta(days=7)
-    # Only timestamps and durations are selected for the public calendar.
-    occupied = db.session.query(Appointment.starts_at, Appointment.duration_minutes).filter(
-        Appointment.starts_at >= datetime.combine(start, time.min) - timedelta(hours=1),
-        Appointment.starts_at < datetime.combine(end, time.min),
-    ).all()
-    holds = AppointmentHold.query.all()
-    availability_overrides = {item.starts_at: item.is_open for item in AppointmentSlotOverride.query.filter(
-        AppointmentSlotOverride.starts_at >= datetime.combine(start, time.min),
-        AppointmentSlotOverride.starts_at < datetime.combine(end, time.min)).all()}
-    days, rows = build_appointment_slot_grid(start, [], "fr", availability_overrides)
+    first = datetime.combine(start, time.min)
+    last = datetime.combine(end, time.min)
+    occupancy = public_occupancy(first, last)
+    overrides = appointment_availability_overrides(first, last)
+    days, rows = build_appointment_slot_grid(start, [], "fr", overrides)
     release_in_pairs = public_booking_releases_in_pairs()
-    visible_slots = {day["date"]: set(bookable_appointment_slots(
-        day["date"], availability_overrides, release_in_pairs=release_in_pairs))
-                     for day in days}
-    for row in rows:
-        for slot in row["slots"]:
-            if slot is None:
-                continue
-            stamp = slot["starts_at"]
-            base_unavailable = not appointment_slot_is_open(stamp, availability_overrides) or stamp <= agenda_now() or any(
-                a.starts_at < stamp + timedelta(minutes=10)
-                and a.starts_at + timedelta(minutes=a.duration_minutes) > stamp for a in occupied
-            ) or any(h.starts_at == stamp for h in holds)
-            slot["waiting"] = not base_unavailable and stamp not in visible_slots[stamp.date()]
-            slot["unavailable"] = base_unavailable or slot["waiting"]
-    consultation_days = []
     for index, day in enumerate(days):
-        day_slots = [row['slots'][index] for row in rows
-                     if row['slots'][index] is not None and appointment_slot_is_open(row['slots'][index]['starts_at'], availability_overrides)]
-        consultation_days.append(dict(day, slots=day_slots))
-    return render_template("public_agenda.html", consultation_days=consultation_days,
-        agenda_asset_version=os.stat(os.path.join(app.static_folder, 'public_agenda.css')).st_mtime_ns,
-        calendar_row_count=max(1, max(len(day['slots']) for day in consultation_days)),
-        today=agenda_now().date(),
-        week_start=start, week_end=end, timedelta=timedelta,
+        free = set(bookable_appointment_slots(day["date"], overrides,
+            release_in_pairs=release_in_pairs, occupancy=occupancy))
+        day["free_count"] = len(free)
+        day["slots"] = []
+        for row in rows:
+            slot = row["slots"][index]
+            if slot and not slot["blocked"]:
+                slot["unavailable"] = slot["starts_at"] not in free
+                day["slots"].append(slot)
+
+    open_days = [day for day in days if day["slots"]]
+    preferred = request.args.get("date")
+    active = next((day for day in open_days if day["date"].isoformat() == preferred), None)
+    if not active:
+        active = next((day for day in open_days if day["free_count"]), next(iter(open_days), None))
+    months = ("janvier", "février", "mars", "avril", "mai", "juin",
+              "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+    calendar = dict(consultation_days=days, active=active, months=months,
+                    week_start=start, week_end=end, timedelta=timedelta)
+    if request.args.get("fragment") == "1":
+        return render_template("_public_week.html", **calendar)
+    return render_template("public_agenda.html", **calendar,
+        agenda_asset_version=max(os.stat(os.path.join(app.static_folder, name)).st_mtime_ns
+                                 for name in ("public_agenda.css", "public_booking.js")),
         appointment_groups=PUBLIC_APPOINTMENT_GROUPS,
         csrf_token=agenda_token(), success=request.args.get("success") == "1")
 
@@ -4709,7 +4711,7 @@ def admin_book_appointment():
     doctor = (request.form.get("referring_doctor") or "").strip()
     insurance = request.form.get("insurance_status")
     if public and (not starts_at or starts_at <= agenda_now() or not appointment_slot_is_open(starts_at)):
-        return jsonify(error="Choisissez un créneau futur parmi les horaires disponibles."), 400
+        return jsonify(error="Choisissez un créneau futur parmi les horaires disponibles.", slot_unavailable=True), 400
     if any(len(value) > limit for value, limit in (
         (patient_name, 255), (patient_email, 255), (patient_phone, 80), (doctor, 255), (notes, 2000)
     )):
@@ -4721,14 +4723,16 @@ def admin_book_appointment():
         existing_hold = db.session.get(AppointmentHold, starts_at)
         own_hold = existing_hold is not None and existing_hold.token == agenda_token()
         if not own_hold and starts_at not in bookable_appointment_slots(starts_at.date()):
-            return jsonify(error="Ce créneau n’est plus disponible. Actualisez l’agenda et choisissez un créneau proposé."), 409
+            return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
 
     if not starts_at or not is_valid_patient_name(patient_name):
         return redirect(url_for("admin_appointments", date=week_date,
             error=l10n("Vul de volledige voor- en achternaam in (minstens 5 letters).",
                        "Enter the full first and last name (at least 5 letters).",
                        "Indiquez le prénom et le nom complets (au moins 5 lettres).")))
-    if not (appointment_slot_is_open(starts_at) if public else appointment_slot_is_open(starts_at)):
+    if not appointment_slot_is_open(starts_at):
+        if public:
+            return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
         return redirect(url_for('admin_appointments', date=week_date,
                                 error='Ce créneau se situe en dehors des horaires de consultation.'))
     if patient_email and "@" not in patient_email:
@@ -4772,7 +4776,7 @@ def admin_book_appointment():
     if not claim_agenda_slot(starts_at, agenda_token()) or slot_is_booked(starts_at):
         db.session.rollback()
         if public:
-            return jsonify(error="Ce créneau n’est plus disponible. Choisissez-en un autre."), 409
+            return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
         return redirect(url_for(
             "admin_appointments",
             date=week_date,
