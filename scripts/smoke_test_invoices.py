@@ -56,6 +56,10 @@ try:
    AppointmentHold(starts_at=stamp+timedelta(minutes=10),token='empty-search',expires_at=stamp,draft_data='{}'),
    AppointmentHold(starts_at=stamp+timedelta(minutes=20),token='old-search',expires_at=stamp,draft_data='not valid JSON')])
   db.session.commit();twin_id=twin.id
+ queue=owner.get(base+'?status=draft&fragment=1').json['html']
+ assert queue.count('data-invoice-create')==4
+ assert 'Patient Réservé' in queue and 'Patient Futur' in queue
+ assert post(base,appointment_id=aid,source_key='old').status_code==409
  found=post(base+'/patients/search',q='  patient  ').json['patients']
  assert len(found)==5 and len({row['patient_name'] for row in found})==4
  assert any(row.get('historical_id')==hid for row in found)
@@ -78,8 +82,10 @@ try:
  found=post(base+'/patients/search',q='patient fictif')
  assert found.headers['Cache-Control']=='private, no-store'
  assert found.json['patients'][0]['invoice_id']==iid
+ queue=owner.get(base+'?status=draft&fragment=1').json['html']
+ assert queue.count('data-invoice-create')==1 and queue.count('data-invoice-open')==1
  assert owner.get(base).status_code==200
- assert post(url+'/issue',revision=inv['revision'],performed='1',verified='1').status_code==400
+ assert post(url+'/issue',revision=inv['revision']).status_code==400
  # Protect every invoice endpoint, including raw PDF and sending controls.
  for suffix in ('','/pdf','/issue','/email','/payment','/delivery/reset'):
   response=anon.get(url+suffix) if suffix in ('','/pdf') else anon.post(url+suffix)
@@ -96,7 +102,7 @@ try:
  issuer_revision=saved.json['revision']
  assert post(base+'/settings',**issuer).status_code==409
  data=dict(inv['data']);payload={k:str(v) for k,v in data.items() if isinstance(v,str)}
- payload.update(patient_street='Rue du Patient 7, boîte 2',patient_postcode='1000',patient_city='Bruxelles',patient_country='Belgique',doctor_name=issuer['doctor_name'],doctor_inami=issuer['doctor_inami'],mutuality='Mutualité fictive',insurance_status='normal',patient_amount='20.00',ticket_amount='2.48',insurance_amount='65.98')
+ payload.update(patient_street='Rue du Patient 7, boîte 2',patient_postcode='1000',patient_city='Bruxelles',patient_country='Belgique',doctor_name=issuer['doctor_name'],doctor_inami=issuer['doctor_inami'],mutuality='Mutualité fictive',insurance_status='normal',patient_amount='20.00',insurance_amount='65.98')
  assert post(url,revision=inv['revision'],**dict(payload,patient_amount='nan')).status_code==400
  updated=post(url,revision=inv['revision'],**payload)
  assert updated.status_code==200,updated.data
@@ -107,21 +113,25 @@ try:
  assert draft.status_code==200 and draft.data.startswith(b'%PDF-')
  draft_text='\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(draft.data)).pages)
  assert 'BROUILLON' in draft_text and '20,00 EUR' in draft_text
- assert post(url+'/issue',revision=inv['revision'],performed='1',verified='1').status_code==400 # supplement must be confirmed
+ for amount in ('15.00','16.35','17.00'):
+  inv=post(url,revision=inv['revision'],**dict(payload,patient_amount=amount)).json['invoice']
+  assert inv['data']['patient_cents']==int(amount.replace('.',''))
  # BIM never silently receives the proposed 20 EUR as a supplement.
  bim=post(url,revision=inv['revision'],**dict(payload,insurance_status='bim')).json['invoice']
- assert post(url+'/issue',revision=bim['revision'],performed='1',verified='1',supplement_confirmed='1').status_code==400
+ assert post(url+'/issue',revision=bim['revision']).status_code==400
  inv=post(url,revision=bim['revision'],**payload).json['invoice']
- issued=post(url+'/issue',revision=inv['revision'],performed='1',verified='1',supplement_confirmed='1')
+ issued=post(url+'/issue',revision=inv['revision'])
  assert issued.status_code==200,issued.data
  inv=issued.json['invoice'];assert inv['state']=='issued' and inv['number'].endswith('-00001')
  assert date.fromisoformat(inv['due_date'])-date.fromisoformat(inv['invoice_date'])==timedelta(days=30)
- assert post(url+'/issue',revision=inv['revision'],performed='1',verified='1',supplement_confirmed='1').json['invoice']['number']==inv['number']
+ assert post(url+'/issue',revision=inv['revision']).json['invoice']['number']==inv['number']
  assert post(url,revision=inv['revision'],**payload).status_code==409
  final=owner.get(url+'/pdf');assert final.headers['Cache-Control']=='private, no-store'
  final_text='\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(final.data)).pages)
- for value in ('20,00 EUR','65,98 EUR','17,52 EUR','85,98 EUR','459712','Rue du Patient','BE68539007547034',inv['number']):assert value in final_text,value
- assert 'BROUILLON' not in final_text
+ for value in ('20,00 EUR','459712','Rue du Patient','BE68539007547034',inv['number']):assert value in final_text,value
+ for value in ('BROUILLON','Supplément','Ticket modérateur','65,98 EUR','17,52 EUR','85,98 EUR'):
+  assert value not in final_text
+ assert final_text.count('20,00 EUR')==1
  # Updating issuer/account details affects new drafts, never an issued PDF.
  assert post(base+'/settings',**dict(issuer,revision=issuer_revision,account_holder='Nouveau titulaire fictif')).status_code==200
  assert owner.get(url+'/pdf').data==final.data
@@ -169,7 +179,7 @@ try:
  future_inv=post(base,appointment_id=fid).json['invoice'];future_url=base+'/'+future_inv['id']
  future_payload=dict(payload,patient_name='Patient Futur',examination_date='2026-12-03')
  future_inv=post(future_url,revision=future_inv['revision'],**future_payload).json['invoice']
- assert post(future_url+'/issue',revision=future_inv['revision'],performed='1',verified='1',supplement_confirmed='1').status_code==400
+ assert post(future_url+'/issue',revision=future_inv['revision']).status_code==400
  # Draft association follows a move and does not create another invoice.
  with app.app_context():
   record=db.session.get(Appointment,fid);key=appointment_report_key(record)
@@ -199,7 +209,7 @@ try:
  parallel_invoice=post(parallel_url,revision=parallel_invoice['revision'],**dict(payload,patient_name='Patient Parallèle')).json['invoice']
  barrier=Barrier(2)
  def issue_parallel(args):
-  client,token_value=args;barrier.wait();return client.post(parallel_url+'/issue',data=dict(csrf_token=token_value,revision=parallel_invoice['revision'],performed='1',verified='1',supplement_confirmed='1'))
+  client,token_value=args;barrier.wait();return client.post(parallel_url+'/issue',data=dict(csrf_token=token_value,revision=parallel_invoice['revision']))
  with ThreadPoolExecutor(max_workers=2) as pool:issued_parallel=list(pool.map(issue_parallel,clients))
  assert any(r.status_code==200 for r in issued_parallel),[r.status_code for r in issued_parallel]
  assert all(r.status_code in {200,409,503} for r in issued_parallel),[r.status_code for r in issued_parallel]

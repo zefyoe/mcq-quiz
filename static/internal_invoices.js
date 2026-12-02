@@ -27,9 +27,13 @@
     finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   function body(fields={}){const result=new FormData();result.set('csrf_token',csrf);for(const [key,value] of Object.entries(fields))result.set(key,value??'');return result;}
-  function amounts(){const patient=cents(form.elements.patient_amount.value),ticket=cents(form.elements.ticket_amount.value),insurance=cents(form.elements.insurance_amount.value);
-    $('invoice-supplement').textContent=currency(patient-ticket);$('invoice-total').textContent=currency(patient+insurance);
-    $('invoice-supplement-check').hidden=patient<=ticket;
+  function amounts() {
+    const patient = form.elements.patient_amount;
+    const insurance = form.elements.insurance_amount;
+    const valid = input => input.value !== '' && input.validity.valid;
+    $('invoice-balance').textContent = valid(patient) ? currency(cents(patient.value)) : '—';
+    $('invoice-total').textContent = valid(patient) && valid(insurance)
+      ? currency(cents(patient.value) + cents(insurance.value)) : '—';
   }
   function selectStep(step,focus=false){
     currentStep=step;
@@ -45,11 +49,9 @@
     $('invoice-title').textContent=invoice.number || invoice.data.patient_name || 'Nouvelle facture';
     $('invoice-document-meta').textContent=issued?'Émise le '+invoice.invoice_date+' · Échéance '+invoice.due_date:'Brouillon';
     $('invoice-fields').disabled=issued;
-    $('invoice-save').hidden=issued;$('invoice-issue').hidden=issued;$('invoice-adapt-amounts').hidden=issued;
+    $('invoice-save').hidden=issued;$('invoice-issue').hidden=issued;
     $('invoice-mail-panel').hidden=!issued;$('invoice-payment-panel').hidden=!issued;
     $('invoice-settings-note').hidden=issued || !missingSettings.length;
-    form.querySelector('.invoice-issue-checks').hidden=issued;
-    form.querySelector('.invoice-reference').hidden=issued;
     form.hidden=issued;$('invoice-step-tabs').hidden=issued;$('invoice-issued-summary').hidden=!issued;
     $('invoice-summary-name').textContent=invoice.data.patient_name;
     $('invoice-summary-amount').textContent=currency(invoice.data.patient_cents);
@@ -74,7 +76,7 @@
     editor.classList.remove('has-preview');editor.querySelector('.invoice-preview-column').hidden=true;
     form.reset();
     for(const [name,value] of Object.entries(invoice.data))if(form.elements.namedItem(name))form.elements.namedItem(name).value=value??'';
-    for(const name of ['patient','insurance','ticket']){form.elements[name+'_amount'].value=(invoice.data[name+'_cents']/100).toFixed(2);form.elements[name+'_amount'].readOnly=true;}
+    for(const name of ['patient','insurance']){form.elements[name+'_amount'].value=(invoice.data[name+'_cents']/100).toFixed(2);}
     $('invoice-mail-form').reset();$('invoice-mail-form').elements.recipient.value=invoice.last_recipient || invoice.data.patient_email || '';
     $('invoice-pdf-actions').hidden=true;preview.hidden=true;preview.removeAttribute('src');$('invoice-preview-empty').hidden=false;
     $('invoice-unsaved').hidden=true;dirty=false;feedback('');state();
@@ -95,17 +97,13 @@
   document.querySelector('[data-invoice-close]').addEventListener('click',()=>close());
   $('invoice-discard-close').addEventListener('click',()=>close(true));$('invoice-keep-editing').addEventListener('click',()=>{$('invoice-unsaved').hidden=true;});
   form.addEventListener('input',event=>{dirty=true;
-    if(!['performed','verified','supplement_confirmed'].includes(event.target.name)){form.elements.verified.checked=false;form.elements.supplement_confirmed.checked=false;}
     feedback('Modifications non enregistrées.');amounts();});
   form.addEventListener('change',()=>{dirty=true;});
-  $('invoice-adapt-amounts').addEventListener('click',()=>{for(const name of ['patient','ticket','insurance'])form.elements[name+'_amount'].readOnly=false;form.elements.patient_amount.focus();});
   form.elements.billing_code.addEventListener('change',()=>run(async()=>{
     if(!form.elements.billing_code.value)return;
     const result=await request(base+'/tariff/'+encodeURIComponent(form.elements.billing_code.value));
     form.elements.examination.value=result.label;
-    form.elements.ticket_amount.value=(result.ticket_cents/100).toFixed(2);
     form.elements.insurance_amount.value=(result.insurance_cents/100).toFixed(2);
-    form.elements.verified.checked=false;form.elements.supplement_confirmed.checked=false;
     dirty=true;amounts();feedback('Référence 2026 chargée pour ce code. Vérifiez les tarifs applicables avant émission.');
   }));
   async function save() {
@@ -122,8 +120,7 @@
   $('invoice-preview-button').addEventListener('click',()=>run(async()=>{if(invoice.state==='draft')await save();showPdf();}));
   $('invoice-print').addEventListener('click',()=>{try{preview.contentWindow.focus();preview.contentWindow.print();}catch(error){window.open(invoice.pdf_url,'_blank','noopener');}});
   $('invoice-issue').addEventListener('click',()=>{const invalid=form.querySelector('input:invalid,select:invalid,textarea:invalid');if(invalid){selectStep(invalid.closest('[data-invoice-step]').dataset.invoiceStep);const disclosure=invalid.closest('details');if(disclosure)disclosure.open=true;invalid.reportValidity();return;}run(async()=>{
-    const checks={performed:form.elements.performed.checked?'1':'0',verified:form.elements.verified.checked?'1':'0',supplement_confirmed:form.elements.supplement_confirmed.checked?'1':'0'};
-    await save();const result=await request(base+'/'+invoice.id+'/issue',body({...checks,revision:invoice.revision}));
+    await save();const result=await request(base+'/'+invoice.id+'/issue',body({revision:invoice.revision}));
     invoice=result.invoice;listChanged=true;dirty=false;state();showPdf();feedback('Facture émise : '+invoice.number+'. Le document est figé.');
   });});
   $('invoice-mail-form').addEventListener('submit',event=>{event.preventDefault();run(async()=>{
@@ -166,7 +163,7 @@
     try{
       if(settings){await openSettings();return;}
       if(existing){searchSheet?.close();await open(existing.dataset.invoiceOpen);return;}
-      let fields={appointment_id:create.dataset.invoiceAppointment,reservation_start:create.dataset.invoiceReservation,historical_id:create.dataset.invoiceHistorical};
+      let fields={source_key:create.dataset.sourceKey,appointment_id:create.dataset.invoiceAppointment,reservation_start:create.dataset.invoiceReservation,historical_id:create.dataset.invoiceHistorical};
       if(create.hasAttribute('data-invoice-current-patient')){const context=$('report-form');fields={appointment_id:context.elements.appointment_id.value,reservation_start:context.elements.reservation_start.value};}
       const result=await request(base,body(fields));listChanged=true;
       searchSheet?.close();
@@ -178,6 +175,33 @@
   window.addEventListener('beforeunload',event=>{if(editor.open&&dirty){event.preventDefault();event.returnValue='';}});
   const patientSearch=$('invoice-patient-search-form');
   if(patientSearch){
+    const workspace = $('invoice-list-workspace');
+    let polling = false;
+    const canRefresh = () => !document.hidden && !editor.open && !settingsDialog.open &&
+      !searchSheet.open && !workspace.classList.contains('is-loading') &&
+      !workspace.contains(document.activeElement);
+    async function refreshBookings() {
+      if (polling || !canRefresh()) return;
+      const version = listVersion;
+      polling = true;
+      try {
+        const url = new URL(location.href);
+        url.searchParams.set('fragment', '1');
+        const result = await request(url.href);
+        if (version !== listVersion || !canRefresh()) return;
+        const updated = document.createElement('template');
+        updated.innerHTML = result.html;
+        if (workspace.innerHTML.trim() !== updated.innerHTML.trim()) {
+          workspace.replaceChildren(updated.content);
+        }
+      } catch {
+        // Keep the current list and retry on the next refresh.
+      } finally {
+        polling = false;
+      }
+    }
+    setInterval(refreshBookings, 60000);
+    document.addEventListener('visibilitychange', refreshBookings);
     const query=$('invoice-patient-query'),results=$('invoice-patient-results'),status=$('invoice-search-status');
     const empty=$('invoice-search-empty');
     let timer=null,controller=null,generation=0;

@@ -95,6 +95,39 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         db.session.rollback()
         return jsonify(ok=False,error=message),status
 
+    def appointment_sources(words=(), limit=None):
+        matches = []
+        appointments=db.session.query(Appointment.id,Appointment.starts_at,Appointment.patient_name,
+            Appointment.inami_code,Appointment.appointment_type,Appointment.created_at)
+        for word in words:
+            appointments=appointments.filter(Appointment.patient_name.icontains(word,autoescape=True))
+        for record in appointments.order_by(Appointment.starts_at,Appointment.id).limit(limit):
+            code=record.inami_code or record.appointment_type
+            key=record_key(Appointment(id=record.id,starts_at=record.starts_at,patient_name=record.patient_name,created_at=record.created_at))
+            matches.append(dict(appointment_id=record.id,context_key=key,
+                patient_name=record.patient_name,starts_at=record.starts_at.isoformat(timespec='minutes'),
+                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or record.appointment_type or 'Examen échographique',
+                kind='Rendez-vous'))
+        # Older reservations store names in JSON text. Read that small field
+        # safely, including legacy malformed entries, and ignore booking claims.
+        booked=db.session.query(Appointment.id).filter(Appointment.starts_at==AppointmentHold.starts_at).exists()
+        holds=db.session.query(AppointmentHold.starts_at,AppointmentHold.token,AppointmentHold.draft_data).filter(~booked).order_by(AppointmentHold.starts_at)
+        found=0
+        for stamp,token,raw in holds.yield_per(200):
+            try:draft=unpack(raw)
+            except (ValueError,TypeError):continue
+            if not isinstance(draft,dict):continue
+            name=str(draft.get('patient_name') or '')
+            if not name.strip() or not all(word.casefold() in name.casefold() for word in words):continue
+            code=draft.get('inami_code','')
+            matches.append(dict(reservation_start=stamp.isoformat(timespec='minutes'),
+                context_key=record_key(AppointmentHold(starts_at=stamp,token=token)),patient_name=name,
+                starts_at=stamp.isoformat(timespec='minutes'),
+                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or 'Examen échographique',kind='Rendez-vous'))
+            found+=1
+            if limit is not None and found >= limit:break
+        return matches
+
     @app.get('/admin/appointments/invoices')
     def admin_invoice_list():
         denied=authorize()
@@ -109,10 +142,22 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if status=='draft':query=query.filter_by(state='draft')
         elif status=='outstanding':query=query.filter(PatientInvoice.state=='issued',PatientInvoice.paid_on.is_(None))
         elif status=='paid':query=query.filter(PatientInvoice.paid_on.is_not(None))
+        # Unbilled appointments stay linked to the live calendar until the first edit.
+        billed = {key for key, in db.session.query(PatientInvoice.context_key)}
+        pending = sorted((row for row in appointment_sources() if row['context_key'] not in billed),
+                         key=lambda row: row['starts_at'])
+        counts['all'] += len(pending)
+        counts['draft'] += len(pending)
+        if status not in {'all', 'draft'}:
+            pending = []
         total=counts[status]
         page=min(page,max(1,(total+size-1)//size))
-        items=query.order_by(PatientInvoice.created_at.desc(),PatientInvoice.id).offset((page-1)*size).limit(size).all()
-        listing=dict(invoices=[invoice_payload(item) for item in items],page=page,total=total,page_size=size,
+        offset = (page - 1) * size
+        saved_count = total - len(pending)
+        items = query.order_by(PatientInvoice.created_at.desc(), PatientInvoice.id).offset(offset).limit(size).all()
+        pending_start = max(0, offset - saved_count)
+        pending_page = pending[pending_start:pending_start + size - len(items)]
+        listing=dict(pending=pending_page, invoices=[invoice_payload(item) for item in items],page=page,total=total,page_size=size,
             invoice_status=status,invoice_counts=counts,today=now().date(),euro=euro)
         if request.args.get('fragment')=='1':
             return jsonify(ok=True,html=render_template('_invoice_list.html',**listing))
@@ -173,42 +218,15 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         if len(term)>120:return failure('La recherche est trop longue.')
         if len(term)<2:return jsonify(ok=True,patients=[],limited=False)
         words=term.split();limit=40;matches=[]
-        appointments=db.session.query(Appointment.id,Appointment.starts_at,Appointment.patient_name,
-            Appointment.inami_code,Appointment.appointment_type,Appointment.created_at)
+        matches.extend(appointment_sources(words, limit + 1))
         history=db.session.query(HistoricalDossier.id,HistoricalDossier.examined_on,
             HistoricalDossier.patient_name,HistoricalDossier.examination)
         for word in words:
-            appointments=appointments.filter(Appointment.patient_name.icontains(word,autoescape=True))
             history=history.filter(HistoricalDossier.patient_name.icontains(word,autoescape=True))
-        for record in appointments.order_by(Appointment.starts_at,Appointment.id).limit(limit+1):
-            code=record.inami_code or record.appointment_type
-            key=record_key(Appointment(id=record.id,starts_at=record.starts_at,patient_name=record.patient_name,created_at=record.created_at))
-            matches.append(dict(appointment_id=record.id,context_key=key,
-                patient_name=record.patient_name,starts_at=record.starts_at.isoformat(timespec='minutes'),
-                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or record.appointment_type or 'Examen échographique',
-                kind='Rendez-vous'))
         for record in history.order_by(HistoricalDossier.examined_on,HistoricalDossier.id).limit(limit+1):
             matches.append(dict(historical_id=record.id,context_key='historical:'+str(record.id),
                 patient_name=record.patient_name,starts_at=record.examined_on.isoformat(),
                 examination=record.examination,kind='Ancien dossier'))
-        # Older reservations store names in JSON text. Read that small field
-        # safely, including legacy malformed entries, and ignore booking claims.
-        booked=db.session.query(Appointment.id).filter(Appointment.starts_at==AppointmentHold.starts_at).exists()
-        holds=db.session.query(AppointmentHold.starts_at,AppointmentHold.token,AppointmentHold.draft_data).filter(~booked).order_by(AppointmentHold.starts_at)
-        found=0
-        for stamp,token,raw in holds.yield_per(200):
-            try:draft=unpack(raw)
-            except (ValueError,TypeError):continue
-            if not isinstance(draft,dict):continue
-            name=str(draft.get('patient_name') or '')
-            if not name.strip() or not all(word.casefold() in name.casefold() for word in words):continue
-            code=draft.get('inami_code','')
-            matches.append(dict(reservation_start=stamp.isoformat(timespec='minutes'),
-                context_key=record_key(AppointmentHold(starts_at=stamp,token=token)),patient_name=name,
-                starts_at=stamp.isoformat(timespec='minutes'),
-                examination=INAMI_ULTRASOUND_BY_CODE.get(code,{}).get('label_fr') or 'Examen échographique',kind='Rendez-vous'))
-            found+=1
-            if found>limit:break
         matches.sort(key=lambda item:(item['starts_at'],item['patient_name'],item['context_key']))
         limited=len(matches)>limit;matches=matches[:limit]
         keys=[item['context_key'] for item in matches]
@@ -247,13 +265,15 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             details=db.session.get(AppointmentPatientDetails,key)
             if details:
                 source.update(national_number=details.national_number,billing_code=details.billing_code or source.get('billing_code',''))
+        if values.get('source_key') and values['source_key'] != key:
+            return failure('Ce rendez-vous a changé. Actualisez la liste.', 409)
         existing=PatientInvoice.query.filter_by(context_key=key).first()
         if existing:return jsonify(ok=True,invoice=invoice_payload(existing),existing=True)
         code=source.get('billing_code','');tariff=INAMI_ULTRASOUND_BY_CODE.get(code,{}) if code in INTERNAL_INAMI_CODES else {}
         data={name:str(source.get(name,'') or '') for name in DATA_FIELDS}
         data.update(examination=source.get('examination') or tariff.get('label_fr','Examen échographique'),
             patient_country='Belgique',doctor_name=settings['doctor_name'],doctor_inami=settings['doctor_inami'],
-            patient_cents=settings['default_patient_cents'],ticket_cents=tariff.get('exam_patient_share_cents',0),
+            patient_cents=settings['default_patient_cents'],
             insurance_cents=tariff.get('exam_reimbursement_cents',0),tariff_reference='2026-01-01' if tariff else '')
         item=PatientInvoice(id=str(uuid.uuid4()),context_key=key,data_json=json.dumps(data,ensure_ascii=False))
         db.session.add(item)
@@ -282,9 +302,11 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         data['doctor_inami']=re.sub(r'[ .-]','',data['doctor_inami'])
         if data['billing_code'] and data['billing_code'] not in INTERNAL_INAMI_CODES:return failure('Choisissez un code INAMI de la liste.')
         try:
-            data.update({name+'_cents':money(request.form.get(name+'_amount','')) for name in ('patient','insurance','ticket')})
+            data.update({name+'_cents':money(request.form.get(name+'_amount','')) for name in ('patient','insurance')})
         except ValueError as error:return failure(str(error))
-        if data['ticket_cents']>data['patient_cents']:return failure('Le ticket modérateur ne peut pas dépasser le montant total demandé au patient.')
+        if 'ticket_amount' in request.form:
+            return failure('Rechargez la page pour utiliser le nouveau formulaire.', 409)
+        data.pop('ticket_cents', None)
         item.data_json=json.dumps(data,ensure_ascii=False);item.updated_at=datetime.utcnow()
         try:db.session.commit()
         except StaleDataError:return failure('Le brouillon a changé. Vos saisies restent dans le formulaire.',409)
@@ -308,12 +330,12 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         today=now().date()
         if exam_date>today:return failure('Vous pouvez préparer le brouillon maintenant et l’émettre après réalisation de l’examen.')
         if data.get('insurance_status') not in {'normal','bim'}:return failure('Vérifiez l’assurabilité : statut normal ou BIM.')
-        supplement=data['patient_cents']-data['ticket_cents']
-        if supplement<0:return failure('Répartition patient invalide.')
-        if supplement and data['insurance_status']=='bim':return failure('Un supplément pour cet examen remboursable n’est pas autorisé pour un patient BIM. Adaptez le montant patient au ticket applicable.')
-        if supplement and (issuer.get('convention_status') not in {'non_conventionne','partiel'} or request.form.get('supplement_confirmed')!='1'):
-            return failure('Vérifiez votre conventionnement et confirmez que le supplément est autorisé pour cette prestation.')
-        if request.form.get('verified')!='1' or request.form.get('performed')!='1':return failure('Confirmez la réalisation de l’examen et la vérification des codes, tarifs et droits du patient.')
+        if 'ticket_cents' in data:
+            return failure('Vérifiez les deux montants et enregistrez le brouillon avant émission.')
+        reference = INAMI_ULTRASOUND_BY_CODE[data['billing_code']]['exam_patient_share_cents']
+        restricted = data['insurance_status'] == 'bim' or issuer.get('convention_status') == 'conventionne'
+        if restricted and data['patient_cents'] > reference:
+            return failure('La part patient dépasse la référence pour cet examen. Vérifiez le montant du justificatif.')
         # Allocate a number atomically in the same transaction as the immutable PDF.
         try:
             db.session.execute(text('INSERT INTO invoice_sequence (year,next_value) VALUES (:year,0) ON CONFLICT (year) DO NOTHING'),{'year':today.year})

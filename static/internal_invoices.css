@@ -223,3 +223,27 @@
   #invoice-editor .invoice-preview-column iframe { height:600px; }
 }
 @media(prefers-reduced-motion:reduce) { .invoice-search-sheet,#invoice-editor { animation:none; } .invoice-patient-card { transition:none; } }
+
+.invoice-balance { margin-top: 20px; font-variant-numeric: tabular-nums; }
+.invoice-balance p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  font-size: 14px;
+}
+.invoice-balance p:last-child {
+  color: white;
+  background: #165f54;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.invoice-balance p:last-child strong { font-size: 21px; }
+.invoice-issue-note { color: #476158; font-size: 13px; line-height: 1.5; }
+@media (max-width: 520px) {
+  #invoice-editor .invoice-form-actions { flex-wrap: wrap; }
+  #invoice-editor .invoice-form-actions > button { flex: 1 auto; }
+}

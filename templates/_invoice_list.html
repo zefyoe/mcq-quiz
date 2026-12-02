@@ -3,7 +3,7 @@
   <a href="{{ url_for('admin_invoice_list',status=value) }}" data-invoice-list-url{% if invoice_status==value %} aria-current="page"{% endif %}>{{ label }}<span>{{ invoice_counts[value] }}</span></a>
   {% endfor %}
 </nav>
-{% if invoices %}
+{% if invoices or pending %}
 <div class="invoice-cards" aria-label="Factures patients">
 {% for invoice in invoices %}
 {% set names=(invoice.data.patient_name or 'Patient').split() %}
@@ -12,6 +12,18 @@
   <span class="invoice-card-patient"><strong>{{ invoice.data.patient_name or 'Patient à compléter' }}</strong><span class="invoice-card-exam">{{ invoice.data.examination }}</span><small>{{ invoice.data.examination_date[8:10] }}/{{ invoice.data.examination_date[5:7] }}/{{ invoice.data.examination_date[:4] }} · {{ invoice.number or 'Brouillon' }}</small></span>
   <span class="invoice-card-date"><small>Examen</small><strong>{{ invoice.data.examination_date[8:10] }}/{{ invoice.data.examination_date[5:7] }}/{{ invoice.data.examination_date[:4] }}</strong>{% if invoice.due_date and not invoice.paid_on %}<small>Échéance {{ invoice.due_date[8:10] }}/{{ invoice.due_date[5:7] }}</small>{% endif %}</span>
   <span class="invoice-card-payment"><strong>{{ euro(invoice.data.patient_cents).replace(' EUR',' €') }}</strong><span class="invoice-state is-{{ 'paid' if invoice.paid_on else invoice.state }}">{{ 'Réglée' if invoice.paid_on else ('À payer' if invoice.state=='issued' else 'Brouillon') }}</span></span>
+  <span class="invoice-card-arrow" aria-hidden="true">›</span>
+</button>
+{% endfor %}
+{% for visit in pending %}
+{% set names = visit.patient_name.split() %}
+{% set when = visit.starts_at[8:10] ~ '/' ~ visit.starts_at[5:7] ~ '/' ~ visit.starts_at[:4] ~ ' · ' ~ visit.starts_at[11:16] %}
+<button type="button" class="invoice-patient-card" data-invoice-create data-source-key="{{ visit.context_key }}"
+        {% if visit.appointment_id %}data-invoice-appointment="{{ visit.appointment_id }}"{% else %}data-invoice-reservation="{{ visit.reservation_start }}"{% endif %}>
+  <span class="invoice-avatar" aria-hidden="true">{{ names[0][:1] if names else '' }}{{ names[-1][:1] if names|length > 1 }}</span>
+  <span class="invoice-card-patient"><strong>{{ visit.patient_name }}</strong><span class="invoice-card-exam">{{ visit.examination }}</span><small>{{ when }}</small></span>
+  <span class="invoice-card-date"><small>Rendez-vous</small><strong>{{ when }}</strong></span>
+  <span class="invoice-card-payment"><span class="invoice-state is-draft">Créer la facture</span></span>
   <span class="invoice-card-arrow" aria-hidden="true">›</span>
 </button>
 {% endfor %}

@@ -48,39 +48,35 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
         ' '.join(v for v in (data.get('patient_postcode'),data.get('patient_city')) if v),data.get('patient_country','Belgique')) if v)
     meta=f"Référence : {number}\nDate de facturation : {invoice_date.strftime('%d/%m/%Y')}\nÉchéance : {due.strftime('%d/%m/%Y')} (30 jours)"
     story.extend([row_table([[p(meta),p(recipient)]],[85*mm,85*mm]),Spacer(1,8*mm),
-        p('Madame, Monsieur,'),Spacer(1,3*mm),p('Veuillez trouver ci-dessous le détail des honoraires relatifs à votre examen radiologique.'),Spacer(1,5*mm)])
+        p('Madame, Monsieur,'),Spacer(1,3*mm),p('Voici le montant à régler pour votre examen radiologique.'),Spacer(1,5*mm)])
     examination_date=data.get('examination_date','')
     try:
         from datetime import date
         examination_date=date.fromisoformat(examination_date).strftime('%d/%m/%Y')
     except ValueError:
         pass
-    story.append(row_table([[p('DATE','label'),p('CODE INAMI','label'),p('EXAMEN RÉALISÉ','label')],
-        [p(examination_date),p(data.get('billing_code','')),p(data.get('examination',''))]],
-        [27*mm,28*mm,115*mm],[('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef4ef')),
-        ('LINEBELOW',(0,1),(-1,1),.5,border),('TOPPADDING',(0,0),(-1,-1),10),('BOTTOMPADDING',(0,0),(-1,-1),10)]))
+    story.append(row_table([
+        [p('DATE DE L’EXAMEN','label'),p('CODE INAMI','label')],
+        [p(examination_date),p(data.get('billing_code',''))]],
+        [85*mm,85*mm],[('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef4ef')),
+                       ('LINEBELOW',(0,1),(-1,1),.5,border)]))
     doctor=data.get('doctor_name') or issuer.get('doctor_name') or ''
     story.extend([Spacer(1,4*mm),p('Radiologue : '+doctor+' | INAMI : '+(data.get('doctor_inami') or issuer.get('doctor_inami','')),'small')])
     if data.get('prescriber_name'):
         story.append(p('Médecin prescripteur : '+data['prescriber_name'],'small'))
     if data.get('mutuality'):
         story.append(p('Organisme assureur : '+data['mutuality'],'small'))
-    if data.get('national_number'):
-        story.append(p('N° dossier (registre national) : '+data['national_number'],'small'))
-    patient=int(data.get('patient_cents',0)); ticket=int(data.get('ticket_cents',0)); insurance=int(data.get('insurance_cents',0))
-    supplement=patient-ticket
-    totals=[['Honoraires totaux',euro(patient+insurance)],['Part de la mutualité (tiers payant)',euro(insurance)],
-        ['Ticket modérateur',euro(ticket)],['Supplément à charge du patient',euro(supplement)]]
-    summary=row_table([[p(label),p(amount,'right')] for label,amount in totals]+
-        [[p('À PAYER PAR LE PATIENT','total'),p(euro(patient),'total_right')]], [125*mm,45*mm],
-        [('LINEABOVE',(0,4),(-1,4),1,green),('BACKGROUND',(0,4),(-1,4),colors.HexColor('#eef5ef'))])
-    payment=[Spacer(1,7*mm),summary,Spacer(1,6*mm),p('Paiement par virement bancaire','label'),
-        p('IBAN : '+(issuer.get('iban') or 'À compléter')),
-        p('Bénéficiaire : '+(issuer.get('account_holder') or 'À compléter')),
-        p('Communication : '+number),p('Merci de régler '+euro(patient)+' au plus tard le '+due.strftime('%d/%m/%Y')+'.' if patient else 'Aucun montant à payer par le patient.'),
-        Spacer(1,3*mm),p('La part de la mutualité ne doit pas être versée par le patient.','small')]
+    patient = int(data.get('patient_cents', 0))
+    payment = [Spacer(1,12*mm), p('Paiement par virement bancaire','label'),
+               p('IBAN : '+(issuer.get('iban') or 'À compléter')),
+               p('Bénéficiaire : '+(issuer.get('account_holder') or 'À compléter')),
+               p('Communication : '+number)]
     if issuer.get('bic'):
-        payment.insert(4,p('BIC : '+issuer['bic']))
+        payment.append(p('BIC : '+issuer['bic']))
+    payment.extend([Spacer(1,6*mm), row_table(
+        [[p('À PAYER','total'),p(euro(patient),'total_right')]], [125*mm,45*mm],
+        [('LINEABOVE',(0,0),(-1,0),1,green),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef5ef')),
+         ('LEFTPADDING',(0,0),(0,0),10),('TOPPADDING',(0,0),(-1,0),12),('BOTTOMPADDING',(0,0),(-1,0),12)])])
     story.append(KeepTogether(payment))
     if issuer.get('vat_note'):
         story.extend([Spacer(1,4*mm),p(issuer['vat_note'],'small')])
