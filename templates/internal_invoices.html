@@ -4,7 +4,9 @@
 <body class="appointments-page agenda-app-page internal-agenda-page invoice-page">{% include '_agenda_app_chrome.html' %}
 <main class="appointment-shell agenda-app-main" id="agenda-main">
   <div class="invoice-app-heading"><div><p>VOTRE CABINET</p><h1>Factures</h1></div><div class="invoice-heading-actions"><button type="button" class="invoice-settings-action" data-invoice-settings aria-label="Paramètres du cabinet" title="Paramètres du cabinet">{{ icon('settings',18) }}<span>Paramètres</span>{% if invoice_settings_missing %}<i aria-label="À compléter"></i>{% endif %}</button><button type="button" class="agenda-primary-action" id="invoice-new" data-invoice-new><span aria-hidden="true">+</span> Nouvelle facture</button></div></div>
-  <div class="invoice-workspace-toolbar"><button type="button" class="invoice-search-launch" data-invoice-new>{{ icon('patients',19) }}<span>Chercher patient</span></button>{% if invoice_settings_missing %}<button type="button" class="invoice-setup-chip" data-invoice-settings><span aria-hidden="true"></span>Cabinet à compléter {{ '›' }}</button>{% endif %}</div>
+  <div class="invoice-workspace-toolbar"><button type="button" class="invoice-search-launch" data-invoice-new>{{ icon('patients',19) }}<span>Chercher patient</span></button>
+    {% if agenda_only %}<a class="invoice-qr-link" href="{{ url_for('admin_payment_qr') }}" target="_blank" rel="noopener noreferrer">QR accueil ↗</a>{% endif %}
+    {% if invoice_settings_missing %}<button type="button" class="invoice-setup-chip" data-invoice-settings><span aria-hidden="true"></span>Cabinet à compléter {{ '›' }}</button>{% endif %}</div>
   <p id="invoice-list-feedback" role="status"></p>
   <section id="invoice-list-workspace" aria-label="Liste des factures">{% include '_invoice_list.html' %}</section>
 </main>

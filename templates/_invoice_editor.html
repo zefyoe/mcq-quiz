@@ -6,6 +6,10 @@
     <div class="invoice-form-column">
       <p id="invoice-settings-note" class="invoice-warning"><button type="button" data-invoice-settings>Compléter le cabinet {{ '›' }}</button></p>
       <div id="invoice-issued-summary" class="invoice-issued-summary" hidden><span id="invoice-summary-name"></span><strong id="invoice-summary-amount"></strong><p id="invoice-summary-exam"></p></div>
+      {% if agenda_only %}
+      <p id="invoice-qr-error" class="invoice-warning" hidden></p>
+      <a class="invoice-qr-link" id="invoice-payment-qr" target="_blank" rel="noopener noreferrer" hidden>Afficher le QR de la facture ↗</a>
+      {% endif %}
       <nav class="invoice-step-tabs" id="invoice-step-tabs" aria-label="Étapes de facturation"><button type="button" data-invoice-step-tab="patient" aria-current="step"><span>1</span> Patient</button><button type="button" data-invoice-step-tab="exam"><span>2</span> Examen</button><button type="button" data-invoice-step-tab="amounts"><span>3</span> Montants</button></nav>
       <form id="invoice-form" autocomplete="off">
         <fieldset id="invoice-fields"><legend class="invoice-visually-hidden">Patient et examen</legend>

@@ -120,7 +120,19 @@ try:
  bim=post(url,revision=inv['revision'],**dict(payload,insurance_status='bim')).json['invoice']
  assert post(url+'/issue',revision=bim['revision']).status_code==400
  inv=post(url,revision=bim['revision'],**payload).json['invoice']
- issued=post(url+'/issue',revision=inv['revision'])
+ from hashlib import sha256
+ from unittest.mock import patch
+ assert anon.get(base+'/qr').status_code == 302 and anon.get(url+'/qr').status_code == 302
+ assert owner.get(base+'/qr').status_code == 409
+ with patch('payment_qr.ACCOUNT_DIGEST',sha256(b'BE68539007547034').hexdigest()):
+  assert owner.get(url+'/qr').status_code == 409
+  desk=owner.get(base+'/qr')
+  assert desk.status_code == 200 and '15,26 €' in desk.text and 'USW' in desk.text
+  issued=post(url+'/issue',revision=inv['revision'])
+  screen=owner.get(url+'/qr')
+  assert screen.status_code == 200 and 'data:image/png;base64,' in screen.text
+  assert issued.json['invoice']['number'] in screen.text and '20,00 €' in screen.text
+  assert 'Patient Fictif' not in screen.text and '459712' not in screen.text
  assert issued.status_code==200,issued.data
  inv=issued.json['invoice'];assert inv['state']=='issued' and inv['number'].endswith('-00001')
  assert date.fromisoformat(inv['due_date'])-date.fromisoformat(inv['invoice_date'])==timedelta(days=30)
@@ -132,6 +144,7 @@ try:
  for value in ('BROUILLON','Supplément','Ticket modérateur','65,98 EUR','17,52 EUR','85,98 EUR'):
   assert value not in final_text
  assert final_text.count('20,00 EUR')==1
+ assert len(PdfReader(io.BytesIO(final.data)).pages[0].images) == 1
  # Updating issuer/account details affects new drafts, never an issued PDF.
  assert post(base+'/settings',**dict(issuer,revision=issuer_revision,account_holder='Nouveau titulaire fictif')).status_code==200
  assert owner.get(url+'/pdf').data==final.data
@@ -171,6 +184,7 @@ try:
   assert post(url+'/delivery/reset',verified_not_sent='1').status_code==200
  current=owner.get(url).json['invoice']
  assert post(url+'/payment',revision=current['revision'],paid_on=current['invoice_date']).status_code==200
+ assert owner.get(url+'/qr').status_code == 409
  assert post(url+'/payment',revision=current['revision'],paid_on='').status_code==409
  # One person can have different exams/invoices. Historical records remain billable.
  historical=post(base,historical_id=hid)

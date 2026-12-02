@@ -7,7 +7,9 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Image
+from payment_qr import payment_account_error, transfer_png
+from practice_settings import AGENDA_ONLY
 
 
 def euro(cents):
@@ -73,6 +75,12 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
                p('Communication : '+number)]
     if issuer.get('bic'):
         payment.append(p('BIC : '+issuer['bic']))
+    if AGENDA_ONLY and not draft and patient > 0 and not payment_account_error(issuer):
+        qr = Image(BytesIO(transfer_png(issuer, patient, number)), width=40*mm, height=40*mm)
+        instructions = payment[1:] + [Spacer(1,3*mm),
+            p('Scannez avec votre application bancaire ou saisissez les coordonnées ci-dessus.', 'small')]
+        payment = [payment[0], row_table([[instructions, qr]], [124*mm,46*mm],
+                   [('VALIGN',(0,0),(-1,-1),'MIDDLE')])]
     payment.extend([Spacer(1,6*mm), row_table(
         [[p('À PAYER','total'),p(euro(patient),'total_right')]], [125*mm,45*mm],
         [('LINEABOVE',(0,0),(-1,0),1,green),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef5ef')),

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Paiement · WIRC</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100svh; display: grid; place-items: center;
+           padding: 4vw; background: #edf4f1; color: #173c38; font: 17px/1.5 system-ui,sans-serif; }
+    main { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center;
+           width: min(100%, 1000px); background: white; border-radius: 26px;
+           padding: clamp(24px,5vw,64px); gap: 24px; box-shadow: 0 12px 60px #19433a0d; }
+    header { color: #146559; font-size: 20px; font-weight: 750; }
+    h1 { margin: 24px 0 0; font-size: 18px; font-weight: 550; }
+    strong { display: block; font-size: clamp(42px, 6vw, 76px); line-height: 1.15; letter-spacing: -.04em; }
+    p { margin: 14px 0; }
+    dl { margin: 0; border-top: 1px solid #dce5e1; padding-top: 12px; }
+    dt { color: #4a665d; font-size: 13px; }
+    dd { margin: 0 0 9px; font-weight: 600; overflow-wrap: anywhere; }
+    img { width: 100%; max-width: 65vh; justify-self: center; image-rendering: pixelated; }
+    button { background: #edf4f1; color: #14574d; border: 0; border-radius: 10px; padding: 12px 16px;
+             cursor: pointer; font: inherit; font-size: 14px; }
+    .controls { display: flex; gap: 8px; margin-top: 20px; }
+    @media (max-width: 650px) {
+      main { grid-template-columns: 1fr; text-align: center; gap: 6px; padding: 18px; }
+      section { display: contents; }
+      h1, p { margin: 0; }
+      img { max-width: min(380px, 46vh); }
+      dl, .controls { order: 1; }
+      .controls { justify-content: center; margin: 0; }
+    }
+    @media print { body { background: white; } main { box-shadow: none; } .controls { display: none; } }
+  </style>
+</head>
+<body>
+{% if error %}
+<p role="alert">{{ error }}</p>
+{% else %}
+<main>
+  <section>
+    <header>WIRC</header>
+    <h1>Montant à payer</h1>
+    <strong>{{ amount }}</strong>
+    <p>Scannez le code avec votre application bancaire. Vérifiez le bénéficiaire et le montant, puis confirmez le virement.</p>
+    <dl>
+      <dt>Bénéficiaire</dt><dd>{{ holder }}</dd>
+      <dt>IBAN</dt><dd>{{ iban }}</dd>
+      <dt>Communication</dt><dd>{{ reference }}</dd>
+    </dl>
+    <div class="controls">
+      <button type="button" id="fullscreen" hidden>Plein écran</button>
+      <button type="button" onclick="window.print()">Imprimer</button>
+    </div>
+  </section>
+  <img src="data:image/png;base64,{{ image }}" alt="Code QR pour le virement de {{ amount }}">
+</main>
+<script>
+  const toggle = document.getElementById('fullscreen');
+  toggle.hidden = !document.fullscreenEnabled;
+  toggle.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  document.addEventListener('fullscreenchange', () => {
+    toggle.textContent = document.fullscreenElement ? 'Quitter le plein écran' : 'Plein écran';
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+</script>
+{% endif %}
+</body>
+</html>

@@ -243,6 +243,13 @@
 }
 .invoice-balance p:last-child strong { font-size: 21px; }
 .invoice-issue-note { color: #476158; font-size: 13px; line-height: 1.5; }
+.invoice-qr-link:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 10px 16px; border-radius: 12px;
+  color: #125b51; background: #e6f3ed; font-size: 14px; font-weight: 650;
+  text-decoration: none; white-space: nowrap;
+}
+.invoice-qr-link:hover { background: #d6ece2; }
 @media (max-width: 520px) {
   #invoice-editor .invoice-form-actions { flex-wrap: wrap; }
   #invoice-editor .invoice-form-actions > button { flex: 1 auto; }

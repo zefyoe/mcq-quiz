@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import uuid
+from base64 import b64encode
 from email.utils import parseaddr
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -15,7 +16,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 from models import (db, Appointment, AppointmentHold, AppointmentPatientDetails, HistoricalDossier,
                     InvoiceSettings, PatientInvoice, InvoiceSequence, InvoiceDelivery)
-from practice_settings import PRACTICE_NAME, PRACTICE_SHORT_NAME, practice_address
+from practice_settings import AGENDA_ONLY, PRACTICE_NAME, PRACTICE_SHORT_NAME, practice_address
+from payment_qr import payment_account_error, transfer_png
 from inami_ultrasound_catalog import INAMI_ULTRASOUND_BY_CODE, INTERNAL_INAMI_CODES, INTERNAL_INAMI_CHOICES
 from invoice_pdf import create_invoice_pdf, euro
 from report_mail import ReportMailError
@@ -67,8 +69,9 @@ def settings_missing(data):
 
 
 def invoice_payload(item):
+    issuer = unpack(item.issuer_json) if item.state == 'issued' else settings_data()[0]
     return dict(id=item.id,state=item.state,revision=item.revision,number=item.number or '',data=unpack(item.data_json),
-        issuer=unpack(item.issuer_json) if item.state=='issued' else settings_data()[0],
+        issuer=issuer, qr_error=payment_account_error(issuer) if AGENDA_ONLY else '',
         invoice_date=item.invoice_date.isoformat() if item.invoice_date else '',due_date=item.due_date.isoformat() if item.due_date else '',
         paid_on=item.paid_on.isoformat() if item.paid_on else '',email_state=item.email_state,
         last_recipient=item.last_recipient,last_sent_at=item.last_sent_at.isoformat() if item.last_sent_at else '',
@@ -167,6 +170,31 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
             invoice_settings_missing=settings_missing(settings),gmail_ready=bool(gmail_connection()),
             billing_choices=INTERNAL_INAMI_CHOICES)
 
+    @app.get('/admin/appointments/invoices/qr')
+    @app.get('/admin/appointments/invoices/<invoice_id>/qr')
+    def admin_payment_qr(invoice_id=None):
+        denied = authorize()
+        if denied:
+            return denied
+        if not AGENDA_ONLY:
+            abort(404)
+        if invoice_id:
+            item = item_or_404(invoice_id)
+            cents = unpack(item.data_json)['patient_cents']
+            if item.state != 'issued' or item.paid_on or cents <= 0:
+                return render_template('payment_qr.html', error='Aucun paiement à effectuer.'), 409
+            issuer = unpack(item.issuer_json)
+            reference = item.number
+        else:
+            issuer, _ = settings_data()
+            cents, reference = 1526, 'USW'
+        error = payment_account_error(issuer)
+        if error:
+            return render_template('payment_qr.html', error=error), 409
+        image = b64encode(transfer_png(issuer, cents, reference)).decode('ascii')
+        return render_template('payment_qr.html', image=image, amount=euro(cents).replace('EUR', '€'),
+            holder=issuer['account_holder'], iban=issuer['iban'], reference=reference)
+
     @app.route('/admin/appointments/invoices/settings',methods=['GET','POST'])
     def admin_invoice_settings():
         denied=authorize(request.method=='POST')
@@ -197,7 +225,8 @@ def register_internal_invoices(app, *, admin_required, ensure_schema, csrf_token
         row.data_json=json.dumps(settings,ensure_ascii=False)
         try:db.session.commit()
         except (IntegrityError,StaleDataError):return failure('Les coordonnées ont changé. Rechargez la page.',409)
-        return jsonify(ok=True,settings=settings,revision=row.revision,missing=settings_missing(settings))
+        return jsonify(ok=True,settings=settings,revision=row.revision,missing=settings_missing(settings),
+                       qr_error=payment_account_error(settings) if AGENDA_ONLY else '')
 
     @app.get('/admin/appointments/invoices/tariff/<code>')
     def admin_invoice_tariff(code):

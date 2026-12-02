@@ -46,6 +46,14 @@
   $('invoice-next').addEventListener('click',()=>{if(!busy)selectStep(steps[Math.min(2,steps.indexOf(currentStep)+1)],true);});
   function state() {
     const issued=invoice.state==='issued';
+    const qr = $('invoice-payment-qr');
+    if (qr) {
+      const payable = invoice.data.patient_cents > 0 && !invoice.paid_on;
+      qr.hidden = !issued || !payable || Boolean(invoice.qr_error);
+      qr.href = base + '/' + encodeURIComponent(invoice.id) + '/qr';
+      $('invoice-qr-error').textContent = invoice.qr_error || '';
+      $('invoice-qr-error').hidden = !payable || !invoice.qr_error;
+    }
     $('invoice-title').textContent=invoice.number || invoice.data.patient_name || 'Nouvelle facture';
     $('invoice-document-meta').textContent=issued?'Émise le '+invoice.invoice_date+' · Échéance '+invoice.due_date:'Brouillon';
     $('invoice-fields').disabled=issued;
@@ -149,6 +157,7 @@
   settingsForm.addEventListener('submit',async event=>{event.preventDefault();const button=event.submitter;button.disabled=true;settingsSaving=true;settingsForm.inert=true;
     try{const data=new FormData(settingsForm);data.set('csrf_token',csrf);data.set('revision',settingsRevision);const result=await request(base+'/settings',data);settingsRevision=result.revision;
       if(invoice?.state==='draft'){if(!form.elements.doctor_name.value)form.elements.doctor_name.value=result.settings.doctor_name;if(!form.elements.doctor_inami.value)form.elements.doctor_inami.value=result.settings.doctor_inami;dirty=true;}
+      if (invoice?.state === 'draft') invoice.qr_error = result.qr_error;
       missingSettings=result.missing;settingsDirty=false;$('invoice-settings-discard').hidden=true;if(invoice)state();
       if(!result.missing.length){document.querySelector('.invoice-setup-chip')?.remove();document.querySelector('.invoice-settings-action i')?.remove();}
       $('invoice-settings-feedback').textContent=result.missing.length?'Coordonnées enregistrées. Certains champs restent à compléter.':'Coordonnées et IBAN enregistrés.';
