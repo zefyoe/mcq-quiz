@@ -326,6 +326,28 @@ try:
   assert 'Échéance dépassée <b>0' in staff.get(desk).text
  with patch.object(PracticeClock,'now',return_value=datetime(2027,1,2)):
   assert 'Échéance dépassée <b>2' in staff.get(desk).text
+ # An issued, unpaid bill can be corrected while retaining the exact original.
+ original=owner.get(parallel_url+'/pdf').data
+ old=owner.get(parallel_url).json['invoice']
+ correction=dict(patient_amount='18,23',reason='Rectification du montant',revision=old['revision'])
+ assert staff_post(parallel_url+'/amount',**correction).status_code==403
+ assert post(url+'/amount',**dict(correction,revision=rev(url))).status_code==409  # settled
+ assert post(parallel_url+'/amount',**dict(correction,reason='')).status_code==400
+ with patch('payment_qr.ACCOUNT_DIGEST',sha256(b'BE68539007547034').hexdigest()):
+  edited=post(parallel_url+'/amount',**correction)
+  assert edited.status_code==200,edited.data
+  current=edited.json['invoice']
+  assert current['number']==old['number'] and current['data']['insurance_cents']==old['data']['insurance_cents']
+  assert current['data']['patient_cents']==1823 and current['data']['document_version']==2
+  assert '18,23 €' in owner.get(parallel_url+'/qr').text
+  corrected=PdfReader(io.BytesIO(owner.get(parallel_url+'/pdf').data))
+  assert len(corrected.pages)==1 and '18,23 EUR' in corrected.pages[0].extract_text() and 'Version rectifiée 2' in corrected.pages[0].extract_text()
+ assert post(parallel_url+'/amount',**correction).status_code==409
+ assert post(parallel_url+'/email',**mail).status_code==409  # previous document
+ history=owner.get(parallel_url+'/history').json
+ assert 'Rectification du montant' in history['entries'][0]['message']
+ assert owner.get(history['versions'][0]['url']).data==original
+ assert staff.get(history['versions'][0]['url']).status_code==403
  assert post(access,action='disable').status_code==200
  assert staff.get(desk).location.endswith('/login')
  print('PASS: Accueil, restricted account activation and revocation, delegated receipt, payment corrections, history, performed exams and desk bookings.')

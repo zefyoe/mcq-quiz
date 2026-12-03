@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from flask import abort, jsonify, make_response, render_template, request, url_for
 from sqlalchemy import text
 from reception import secretary, event
-from models import BillingEvent, AppointmentTrash
+from models import BillingEvent, AppointmentTrash, InvoiceDocumentArchive
 from gmail_reporting import send_gmail_message
 from zoneinfo import ZoneInfo
 
@@ -428,15 +428,73 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         except SQLAlchemyError:return failure('Émission non confirmée. Réessayez sans recréer le brouillon.',503)
         return jsonify(ok=True,invoice=invoice_payload(item))
 
+    @app.post('/admin/appointments/invoices/<invoice_id>/amount')
+    def admin_invoice_correct_amount(invoice_id):
+        denied = authorize(True)
+        if denied:
+            return denied
+        if not AGENDA_ONLY or secretary():
+            abort(403)
+        item = item_or_404(invoice_id, lock=True)
+        if item.state != 'issued' or stale(item):
+            return failure('La facture a changé. Rouvrez-la avant de corriger le montant.', 409)
+        if item.paid_on:
+            return failure('Un paiement est déjà enregistré pour cette facture.', 409)
+        if item.email_state in ('sending', 'uncertain'):
+            return failure('Vérifiez d’abord l’envoi de la facture dans Gmail.', 409)
+
+        reason = request.form.get('reason', '').strip()
+        if not reason or len(reason) > 300:
+            return failure('Indiquez le motif de correction (300 caractères maximum).')
+        try:
+            cents = money(request.form.get('patient_amount', ''))
+        except ValueError as error:
+            return failure(str(error))
+        data = unpack(item.data_json)
+        previous = data['patient_cents']
+        if previous == cents:
+            return failure('Le nouveau montant est identique au montant actuel.')
+        issuer = unpack(item.issuer_json)
+        if data.get('insurance_status') == 'bim' or issuer.get('convention_status') == 'conventionne':
+            tariff = INAMI_ULTRASOUND_BY_CODE.get(data.get('billing_code'))
+            if not tariff or cents > tariff['exam_patient_share_cents']:
+                return failure('Vérifiez la part patient autorisée pour cet examen.')
+
+        version = data.get('document_version', 1)
+        data.update(patient_cents=cents, document_version=version + 1,
+                    corrected_on=now().date().strftime('%d/%m/%Y'))
+        pdf = create_invoice_pdf(data=data, issuer=issuer, number=item.number, invoice_date=item.invoice_date)
+        db.session.add(InvoiceDocumentArchive(invoice_id=item.id, version=version, pdf_data=item.pdf_data))
+        item.pdf_data = pdf
+        item.data_json = json.dumps(data, ensure_ascii=False)
+        item.email_state = 'idle'
+        item.last_sent_at = None
+        item.updated_at = datetime.utcnow()
+        event(item, f"Facture rectifiée (v{version + 1}) · Part patient {euro(previous)} → {euro(cents)} · Motif : {reason}")
+        try:
+            db.session.commit()
+        except (IntegrityError, StaleDataError):
+            return failure('La facture a changé. Rouvrez-la pour vérifier le montant.', 409)
+        return jsonify(ok=True, invoice=invoice_payload(item))
+
     @app.get('/admin/appointments/invoices/<invoice_id>/pdf')
     def admin_invoice_pdf(invoice_id):
         denied=authorize()
         if denied:return denied
         item=item_or_404(invoice_id)
-        if item.state=='issued':pdf=item.pdf_data
+        version = request.args.get('version')
+        if version is not None:
+            if secretary() or not AGENDA_ONLY:abort(403)
+            if not re.fullmatch(r'[1-9][0-9]{0,8}', version):
+                abort(404)
+            archive = db.session.get(InvoiceDocumentArchive, (item.id, int(version)))
+            if archive is None:
+                abort(404)
+            pdf = archive.pdf_data
+        elif item.state=='issued':pdf=item.pdf_data
         else:pdf=create_invoice_pdf(data=unpack(item.data_json),issuer=settings_data()[0],number='BROUILLON-'+item.id[:8],invoice_date=now().date(),draft=True)
         response=make_response(pdf);response.headers['Content-Type']='application/pdf'
-        response.headers['Content-Disposition']=('attachment' if request.args.get('download')=='1' else 'inline')+'; filename="facture-'+(item.number or item.id)+'.pdf"'
+        response.headers['Content-Disposition']=('attachment' if request.args.get('download')=='1' else 'inline')+'; filename="facture-'+(item.number or item.id)+(('-v'+version) if version else '')+'.pdf"'
         response.headers['X-Content-Type-Options']='nosniff';response.headers['Cache-Control']='private, no-store'
         return response
 
@@ -446,6 +504,8 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         if denied:return denied
         item=item_or_404(invoice_id,True)
         if item.state!='issued':return failure('Émettez la facture avant son envoi.',409)
+        if request.form.get('document_version', 1, type=int) != unpack(item.data_json).get('document_version', 1):
+            return failure('Le montant de cette facture a changé. Vérifiez le PDF corrigé avant son envoi.', 409)
         connection=gmail_connection()
         if not connection:return failure('Connectez Gmail depuis l’agenda pour envoyer la facture.',503)
         recipient=request.form.get('recipient','').strip();token=request.form.get('delivery_token','')
@@ -548,7 +608,11 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         if denied:return denied
         item=item_or_404(invoice_id)
         entries=BillingEvent.query.filter_by(invoice_id=item.id).order_by(BillingEvent.id.desc()).all()
-        return jsonify(ok=True,entries=[dict(actor=e.actor,message=e.message,
+        versions = [] if secretary() else [
+            dict(version=v, url=url_for('admin_invoice_pdf', invoice_id=item.id, version=v))
+            for v, in db.session.query(InvoiceDocumentArchive.version).filter_by(invoice_id=item.id).order_by(InvoiceDocumentArchive.version.desc())
+        ]
+        return jsonify(ok=True,versions=versions,entries=[dict(actor=e.actor,message=e.message,
             stamp=e.stamp.replace(tzinfo=ZoneInfo('UTC')).astimezone(ZoneInfo('Europe/Brussels')).strftime('%d/%m/%Y %H:%M:%S')) for e in entries])
 
     @app.post('/admin/appointments/invoices/<invoice_id>/flow')

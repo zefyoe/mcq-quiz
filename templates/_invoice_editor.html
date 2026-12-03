@@ -7,6 +7,12 @@
       <p id="invoice-settings-note" class="invoice-warning">{% if secretary %}Coordonnées à compléter par le praticien.{% else %}<button type="button" data-invoice-settings>Compléter le cabinet {{ '›' }}</button>{% endif %}</p>
       <div id="invoice-issued-summary" class="invoice-issued-summary" hidden><span id="invoice-summary-name"></span><strong id="invoice-summary-amount"></strong><p id="invoice-summary-exam"></p></div>
       {% if agenda_only %}
+      {% if not secretary %}<details id="invoice-amount-correction" class="desk-detail" hidden><summary>Modifier le montant</summary>
+        <form id="invoice-correction-form">
+          <label>Nouvelle part patient (€)<input name="patient_amount" type="number" step="0.01" min="0" max="10000" inputmode="decimal" required></label>
+          <label>Motif de correction<input name="reason" maxlength="300" required></label>
+          <button type="submit" class="agenda-primary-action">Enregistrer la correction</button>
+        </form></details>{% endif %}
       <p id="invoice-qr-error" class="invoice-warning" hidden></p>
       <a class="invoice-qr-link" id="invoice-payment-qr" target="_blank" rel="noopener noreferrer" hidden>Afficher le QR de la facture ↗</a>
       {% endif %}

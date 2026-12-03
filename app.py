@@ -57,7 +57,7 @@ from historical_dossiers import register_historical_dossiers, historical_riziv_r
 from appointment_moves import register_appointment_moves
 from appointment_trash import register_appointment_trash
 import reception
-from models import ReceptionGrant, BillingEvent
+from models import ReceptionGrant, BillingEvent, InvoiceDocumentArchive
 from internal_invoices import register_internal_invoices
 from booking_alerts import (
     alert_settings, alert_status, queue_booking_alert, set_alert_mailbox,
@@ -878,7 +878,7 @@ def ensure_appointment_schema() -> None:
         BookingAlert.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarConnection.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarEvent.__table__.create(bind=db.engine, checkfirst=True)
-    for model in (InvoiceSettings,PatientInvoice,InvoiceSequence,InvoiceDelivery,ReceptionGrant,BillingEvent):
+    for model in (InvoiceSettings,PatientInvoice,InvoiceSequence,InvoiceDelivery,ReceptionGrant,BillingEvent,InvoiceDocumentArchive):
         model.__table__.create(bind=db.engine,checkfirst=True)
     hold_columns = {column["name"] for column in inspect(db.engine).get_columns("appointment_hold")}
     hold_binary_type = "BYTEA" if db.engine.dialect.name == "postgresql" else "BLOB"

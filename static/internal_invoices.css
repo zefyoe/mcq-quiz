@@ -277,3 +277,7 @@
   .invoice-settlement-row { grid-template-columns:minmax(0,1fr); }
   .invoice-settlement-actions { grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 12px 12px; gap:8px; border:0; }
 }
+
+.invoice-settlement-actions .invoice-edit-amount { background:white; color:#32594d }
+.invoice-settlement-row .invoice-patient-card:is(:hover,:focus-visible) { background:#f2f7f4; color:#29473e }
+@media(max-width:850px) { .invoice-edit-amount { grid-column:1/-1 } }

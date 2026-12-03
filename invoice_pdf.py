@@ -49,6 +49,8 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
     recipient='\n'.join(v for v in (data.get('patient_name'),data.get('patient_street'),
         ' '.join(v for v in (data.get('patient_postcode'),data.get('patient_city')) if v),data.get('patient_country','Belgique')) if v)
     meta=f"Référence : {number}\nDate de facturation : {invoice_date.strftime('%d/%m/%Y')}\nÉchéance : {due.strftime('%d/%m/%Y')} (30 jours)"
+    if data.get('document_version', 1) > 1:
+        meta += f"\nVersion rectifiée {data['document_version']} du {data['corrected_on']}"
     story.extend([row_table([[p(meta),p(recipient)]],[85*mm,85*mm]),Spacer(1,8*mm),
         p('Madame, Monsieur,'),Spacer(1,3*mm),p('Voici le montant à régler pour votre examen radiologique.'),Spacer(1,5*mm)])
     examination_date=data.get('examination_date','')

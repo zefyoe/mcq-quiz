@@ -46,6 +46,8 @@
   $('invoice-next').addEventListener('click',()=>{if(!busy)selectStep(steps[Math.min(2,steps.indexOf(currentStep)+1)],true);});
   function state() {
     const issued=invoice.state==='issued';
+    const correction = $('invoice-amount-correction');
+    if(correction)correction.hidden=!issued||Boolean(invoice.paid_on);
     const qr = $('invoice-payment-qr');
     if (qr) {
       const payable = invoice.data.patient_cents > 0 && !invoice.paid_on;
@@ -86,6 +88,11 @@
     for(const node of [pay,receipt,insurer,$('receipt-review')])node.reset();
     editor.querySelectorAll('details').forEach(d=>d.open=false);
     $('desk-events').replaceChildren();
+    const correctionForm = $('invoice-correction-form');
+    if(correctionForm){
+      correctionForm.reset();
+      correctionForm.elements.patient_amount.value=(invoice.data.patient_cents/100).toFixed(2);
+    }
     receipt.elements.recipient.value=invoice.last_recipient||invoice.data.patient_email||'';
     for(const [name,value] of Object.entries(invoice.data))if(form.elements.namedItem(name))form.elements.namedItem(name).value=value??'';
     for(const name of ['patient','insurance']){form.elements[name+'_amount'].value=(invoice.data[name+'_cents']/100).toFixed(2);}
@@ -99,8 +106,8 @@
       else if(focus==='perform')$('desk-perform').focus();
       else (focus==='address'||staff?form.elements.patient_street:form.elements.patient_name).focus();
     }else{
-      const panel=$(({payment:invoice.data.patient_cents?'invoice-payment-panel':'insurer-panel',mail:'invoice-mail-panel',review:'receipt-panel',receipt:'receipt-panel'})[focus]);
-      if(panel&&!panel.hidden){panel.open=true;panel.scrollIntoView({block:'nearest'});}
+      const panel=$(({amount:'invoice-amount-correction',payment:invoice.data.patient_cents?'invoice-payment-panel':'insurer-panel',mail:'invoice-mail-panel',review:'receipt-panel',receipt:'receipt-panel'})[focus]);
+      if(panel&&!panel.hidden){panel.open=true;panel.scrollIntoView({block:'nearest'});if(focus==='amount')panel.querySelector('input').select();}
     }
   }
   function close(force=false){if(busy)return;if(dirty&&!force){$('invoice-unsaved').hidden=false;return;}editor.close();invoice=null;dirty=false;preview.removeAttribute('src');if(listChanged && document.body.classList.contains('invoice-page')){listChanged=false;refreshList();}}
@@ -150,7 +157,7 @@
   $('invoice-mail-form').addEventListener('submit',event=>{event.preventDefault();run(async()=>{
     $('invoice-send').disabled=true;attempt??=crypto.randomUUID();
     try{
-      const result=await request(base+'/'+invoice.id+'/email',body({recipient:event.target.elements.recipient.value,patient_agreement:event.target.elements.patient_agreement.checked?'1':'0',resend_confirmed:event.target.elements.resend_confirmed.checked?'1':'0',delivery_token:attempt}));
+      const result=await request(base+'/'+invoice.id+'/email',body({document_version:invoice.data.document_version||1,recipient:event.target.elements.recipient.value,patient_agreement:event.target.elements.patient_agreement.checked?'1':'0',resend_confirmed:event.target.elements.resend_confirmed.checked?'1':'0',delivery_token:attempt}));
       invoice=result.invoice;attempt=null;state();event.target.elements.patient_agreement.checked=false;event.target.elements.resend_confirmed.checked=false;listChanged=true;feedback(result.message);
     }catch(error){
       try{const result=await request(base+'/'+invoice.id);invoice=result.invoice;state();}catch(ignored){}
@@ -232,6 +239,18 @@
     feedback($('receipt-status').textContent,invoice.data.receipt!=='sent');
   });};
   $('receipt-review').onsubmit=e=>{e.preventDefault();run(()=>track('receipt',Object.fromEntries(new FormData(e.target))));};
+  $('invoice-correction-form')?.addEventListener('submit',event=>{
+    event.preventDefault();
+    const fields = event.currentTarget.elements;
+    run(async()=>{
+      await track('amount',{patient_amount:fields.patient_amount.value,reason:fields.reason.value});
+      attempt=null;
+      fields.reason.value='';
+      $('invoice-amount-correction').open=false;
+      showPdf();
+      feedback('Montant corrigé · '+currency(invoice.data.patient_cents)+'.');
+    });
+  });
   $('desk-history').ontoggle=async()=>{
     if(!$('desk-history').open||!invoice)return;
     const current=invoice, list=$('desk-events');list.textContent='Chargement…';
@@ -244,7 +263,13 @@
         meta.textContent=row.stamp+' · '+row.actor;
         li.append(meta,document.createTextNode(row.message));list.append(li);
       }
-      if(!result.entries.length)list.textContent='Aucune opération enregistrée depuis la mise en place du suivi.';
+      for(const version of result.versions||[]){
+        const li=document.createElement('li'),link=document.createElement('a');
+        link.href=version.url;link.target='_blank';link.rel='noopener noreferrer';
+        link.textContent='Afficher le PDF archivé · version '+version.version;
+        li.append(link);list.append(li);
+      }
+      if(!list.childElementCount)list.textContent='Aucune opération enregistrée depuis la mise en place du suivi.';
     }catch(error){if(invoice===current)list.textContent=error.message;}
   };
   async function openSettings(){const result=await request(base+'/settings');settingsForm.reset();settingsRevision=result.revision;

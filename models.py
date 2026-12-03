@@ -261,6 +261,12 @@ class PatientInvoice(db.Model):
     __mapper_args__ = {"version_id_col": revision}
 
 
+class InvoiceDocumentArchive(db.Model):
+    invoice_id = db.Column(db.String(36), db.ForeignKey('patient_invoice.id'), primary_key=True)
+    version = db.Column(db.Integer, primary_key=True)
+    pdf_data = db.deferred(db.Column(db.LargeBinary, nullable=False))
+
+
 class InvoiceSequence(db.Model):
     year = db.Column(db.Integer, primary_key=True)
     next_value = db.Column(db.Integer, nullable=False, default=0)
