@@ -104,12 +104,12 @@
     }
   }
   function close(force=false){if(busy)return;if(dirty&&!force){$('invoice-unsaved').hidden=false;return;}editor.close();invoice=null;dirty=false;preview.removeAttribute('src');if(listChanged && document.body.classList.contains('invoice-page')){listChanged=false;refreshList();}}
-  async function refreshList(url=location.href,replaceUrl=false){
+  async function refreshList(url=location.href,replaceUrl=false,notice=''){
     const workspace=$('invoice-list-workspace');if(!workspace)return;
     listController?.abort();listController=new AbortController();const version=++listVersion;
     workspace.classList.add('is-loading');workspace.setAttribute('aria-busy','true');
-    try{const target=new URL(url,location.href);target.searchParams.set('fragment','1');const result=await request(target.href,null,listController.signal);if(version!==listVersion)return;workspace.innerHTML=result.html;target.searchParams.delete('fragment');if(replaceUrl)history.replaceState(null,'',target.href);$('invoice-list-feedback').textContent='';}
-    catch(error){if(version===listVersion)$('invoice-list-feedback').textContent=error.message;}
+    try{const target=new URL(url,location.href);target.searchParams.set('fragment','1');const result=await request(target.href,null,listController.signal);if(version!==listVersion)return;workspace.innerHTML=result.html;target.searchParams.delete('fragment');if(replaceUrl)history.replaceState(null,'',target.href);$('invoice-list-feedback').textContent=notice;}
+    catch(error){if(version===listVersion)$('invoice-list-feedback').textContent=[notice,error.message].filter(Boolean).join(' ');}
     finally{if(version===listVersion){workspace.classList.remove('is-loading');workspace.removeAttribute('aria-busy');}}
   }
   editor.addEventListener('cancel',event=>{event.preventDefault();close();});
@@ -299,8 +299,38 @@
   }
   if(patientSearch){
     const workspace = $('invoice-list-workspace');
+    let settling = false;
+    workspace.addEventListener('click', async event => {
+      const button = event.target.closest('[data-settle]');
+      if (!button || settling) return;
+      const actions = button.parentElement;
+      const notice = $('invoice-list-feedback');
+      settling = true;
+      workspace.inert = true;
+      notice.textContent = 'Enregistrement du paiement…';
+      let message;
+      try {
+        const result = await request(actions.dataset.paymentUrl, body({
+          revision: actions.dataset.revision,
+          method: button.dataset.settle,
+          received_today: '1'
+        }));
+        const method = button.textContent.trim();
+        message = result.invoice.number + ' · ' + method + ' · Facture réglée.';
+        actions.querySelectorAll('button').forEach(action => { action.disabled = true; });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        await refreshList(location.href, false, message);
+        workspace.inert = false;
+        settling = false;
+        if (document.activeElement === document.body) {
+          workspace.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+        }
+      }
+    });
     let polling = false;
-    const canRefresh = () => !document.hidden && !editor.open && !settingsDialog.open &&
+    const canRefresh = () => !settling && !document.hidden && !editor.open && !settingsDialog.open &&
       !searchSheet.open && !workspace.classList.contains('is-loading') &&
       !workspace.contains(document.activeElement);
     async function refreshBookings() {

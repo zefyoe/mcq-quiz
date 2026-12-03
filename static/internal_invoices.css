@@ -267,3 +267,13 @@
 #desk-events { list-style:none; padding:0; margin:0; overflow-wrap:anywhere }
 #desk-events li { border-top:1px solid #dce6e1; padding:12px 0; font-size:14px }
 #desk-events small { display:block; color:#5e706b; margin-bottom:5px }
+
+.invoice-settlement-row { display:grid; grid-template-columns:minmax(0,1fr) max-content; align-items:center; background:#fff; border:1px solid #dce7e1; border-radius:15px; }
+.invoice-settlement-row .invoice-patient-card { border:0; box-shadow:none; min-width:0; }
+.invoice-settlement-actions { display:grid; gap:4px; padding:6px 12px; border-left:1px solid #e4ece7; }
+.invoice-settlement-actions button { min-height:44px; margin:0; padding:7px 12px; border:1px solid #c8dcd3; border-radius:9px; background:#edf6f1; color:#245d4e; font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.invoice-settlement-actions button:hover { background:#deeee5; }
+@media(max-width:850px) {
+  .invoice-settlement-row { grid-template-columns:minmax(0,1fr); }
+  .invoice-settlement-actions { grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 12px 12px; gap:8px; border:0; }
+}

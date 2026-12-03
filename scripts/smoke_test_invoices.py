@@ -283,7 +283,12 @@ try:
  assert post(url+'/payment',revision=rev(url),paid_on='').status_code==409
  assert post(url+'/payment',revision=rev(url),paid_on='',reason='Erreur de saisie').status_code==200
  assert staff_post(url+'/payment',revision=rev(url),paid_on=current['invoice_date']).status_code==400
- assert staff_post(url+'/payment',revision=rev(url),paid_on=current['invoice_date'],method='cash').status_code==200
+ quick=staff_post(url+'/payment',revision=rev(url),received_today='1',method='cash')
+ assert quick.status_code==200 and quick.json['invoice']['paid_on']=='2026-12-02'
+ assert quick.json['invoice']['data']['method']=='cash'
+ assert staff_post(url+'/payment',revision=rev(url),received_today='1',method='bank').status_code==409
+ assert 'data-settle=' not in staff.get(base+'?status=paid&fragment=1').json['html']
+ assert 'data-settle="bank"' in staff.get(base+'?status=outstanding&fragment=1').json['html']
  assert staff_post(url+'/flow',revision=rev(url),field='insurer',value='received').status_code==200
  assert staff_post(url+'/flow',revision=rev(url),field='insurer',value='pending',reason='Test').status_code==400
  with patch('internal_invoices.send_gmail_message',return_value='fake') as receipt:

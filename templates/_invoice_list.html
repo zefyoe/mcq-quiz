@@ -6,6 +6,8 @@
 {% if invoices or pending %}
 <div class="invoice-cards" aria-label="Factures patients">
 {% for invoice in invoices %}
+{% set can_settle = agenda_only and invoice.state == 'issued' and not invoice.paid_on and invoice.data.patient_cents > 0 %}
+{% if can_settle %}<div class="invoice-settlement-row">{% endif %}
 {% set names=(invoice.data.patient_name or 'Patient').split() %}
 <button type="button" class="invoice-patient-card" data-invoice-open="{{ invoice.id }}" aria-label="Ouvrir la facture de {{ invoice.data.patient_name }} · {{ invoice.data.examination_date }}">
   <span class="invoice-avatar" aria-hidden="true">{{ names[0][:1] }}{{ names[-1][:1] if names|length>1 else '' }}</span>
@@ -14,6 +16,13 @@
   <span class="invoice-card-payment"><strong>{{ euro(invoice.data.patient_cents).replace(' EUR',' €') }}</strong><span class="invoice-state is-{{ 'paid' if invoice.paid_on else invoice.state }}">{{ 'Réglée' if invoice.paid_on else (('À payer' if invoice.data.patient_cents else 'Sans objet') if invoice.state=='issued' else 'Brouillon') }}</span></span>
   <span class="invoice-card-arrow" aria-hidden="true">›</span>
 </button>
+{% if can_settle %}
+  <div class="invoice-settlement-actions" role="group" aria-label="Clôturer le paiement patient de la facture {{ invoice.number }}" data-payment-url="{{ url_for('admin_invoice_payment',invoice_id=invoice.id) }}" data-revision="{{ invoice.revision }}">
+    <button type="button" data-settle="cash">Espèces reçues</button>
+    <button type="button" data-settle="bank">Virement reçu</button>
+  </div>
+</div>
+{% endif %}
 {% endfor %}
 {% for visit in pending %}
 {% set names = visit.patient_name.split() %}

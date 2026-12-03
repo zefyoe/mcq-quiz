@@ -500,7 +500,12 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         if denied:return denied
         item=item_or_404(invoice_id,True)
         if item.state!='issued' or stale(item):return failure('Rechargez une facture émise avant de modifier son paiement.',409)
-        raw=request.form.get('paid_on','')
+        if request.form.get('received_today') == '1':
+            if item.paid_on:
+                return failure('Le règlement de cette facture est déjà enregistré.', 409)
+            raw = now().date().isoformat()
+        else:
+            raw = request.form.get('paid_on', '')
         try:paid=date.fromisoformat(raw) if raw else None
         except ValueError:return failure('Date de paiement invalide.')
         if paid and not item.invoice_date<=paid<=now().date():return failure('Le paiement doit se situer entre la date de facture et aujourd’hui.')
