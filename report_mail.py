@@ -13,6 +13,12 @@ class ReportMailError(Exception):
     pass
 
 
+def valid_email(value):
+    return (len(value)<=254 and not re.search(r'[\s,;<>()[\]]',value)
+            and bool(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',value))
+            and parseaddr(value)==('',value))
+
+
 def report_mail_configured():
     sender = os.environ.get("REPORT_EMAIL_FROM", "").strip()
     return bool(os.environ.get("RESEND_API_KEY", "").strip()

@@ -1,6 +1,6 @@
 """Verify private WIRC booking alerts using an isolated database and fake Gmail."""
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 import os
@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from app import app, user_has_admin_access
     from booking_alerts import deliver_booking_alert
+    from patient_confirmations import deliver_patient_confirmation
+    from models import PatientConfirmation
+    from gmail_reporting import GmailConnectionError
     from models import Appointment, BookingAlert, GmailConnection, User, db
 
     app.config["TESTING"] = True
@@ -52,10 +55,10 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
                 headers={"X-Requested-With": "XMLHttpRequest"},
                 data={"enabled": enabled, "csrf_token": csrf, "recipient": "other@example.invalid"})
 
-        def book(stamp):
+        def book(stamp, email="patient@example.invalid"):
             return public.post("/agenda/book", base_url=base, data={
                 "csrf_token": public_csrf, "slot_start": stamp,
-                "patient_name": "Patient Strictement Fictif", "patient_email": "patient@example.invalid",
+                "patient_name": "Patient Strictement Fictif", "patient_email": email,
                 "inami_code": "459712",
             })
 
@@ -118,6 +121,59 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
             send.assert_not_called()
         assert configure("0").json["email"] is None
 
+        # Patient confirmations are independent of the practitioner's personal alerts.
+        def deliver():
+            return deliver_patient_confirmation(secret=app.secret_key, can_use_account=user_has_admin_access,
+                                                local_now=lambda: datetime(2026, 11, 26, 12))
+
+        with app.app_context():
+            assert PatientConfirmation.query.count() == 4  # conflicting second submit created no message
+        assert book("2026-12-03T08:40", "").headers.get("X-WIRC-Confirmation") is None
+        assert book("2026-12-03T08:50", "a@invalid.be,b@invalid.be").status_code == 400
+        manual = admin.post("/admin/appointments/book", base_url=base, data={
+            "csrf_token": admin_csrf, "slot_start": "2026-12-03T08:50", "inami_code": "459712",
+            "patient_name": "Patient Manuel", "patient_email": "desk@example.invalid"})
+        assert manual.status_code == 302 and "error=" not in manual.location
+        with app.app_context(), patch("gmail_reporting.Credentials", return_value=credentials), \
+                patch("gmail_reporting.token_cipher", return_value=cipher), \
+                patch("gmail_reporting.requests.post", return_value=response) as transport:
+            assert PatientConfirmation.query.count() == 5
+            while deliver():
+                pass
+            assert transport.call_count == 5
+            times = set()
+            ids = set()
+            for call in transport.call_args_list:
+                message = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(call.kwargs["json"]["raw"]))
+                body = message.get_body().get_content()
+                times.add(re.search(r"03/12/2026 à (08:\d\d)", body)[1])
+                ids.add(message["Message-ID"])
+                assert message["To"] == ("desk@example.invalid" if "08:50" in body else "patient@example.invalid")
+                assert message["From"] == "y@bymed.be" and not message["Cc"] and not message["Bcc"]
+                assert all(x in body for x in ("WIRC", "Adresse fictive", "0469 15 56 53"))
+                assert all(x not in body for x in ("Fictif", "459712", "/admin"))
+            assert times == {"08:00", "08:10", "08:20", "08:30", "08:50"} and len(ids) == 5
+
+        assert book("2026-12-03T09:00").headers["X-WIRC-Confirmation"] == "queued"
+        with app.app_context(), patch("patient_confirmations.send_patient_confirmation",
+                                     side_effect=GmailConnectionError("expired")):
+            assert deliver() and not deliver()
+            job = PatientConfirmation.query.filter_by(status="retry").one()
+            job.next_attempt = datetime.now(timezone.utc).replace(tzinfo=None)
+            db.session.commit()
+        with app.app_context(), patch("patient_confirmations.send_patient_confirmation", side_effect=ReportMailError("timeout")) as send:
+            assert deliver() and not deliver()
+            assert send.call_count == 1 and PatientConfirmation.query.filter_by(status="unconfirmed").count() == 1
+
+        assert book("2026-12-03T09:10").headers["X-WIRC-Confirmation"] == "queued"
+        with app.app_context(), patch("patient_confirmations.send_patient_confirmation") as send:
+            record = Appointment.query.filter_by(starts_at=datetime(2026, 12, 3, 9, 10)).one()
+            db.session.delete(record)
+            db.session.commit()
+            assert deliver() and not deliver()
+            send.assert_not_called()
+            assert PatientConfirmation.query.filter_by(status="skipped").count() == 1
+
     with app.app_context():
         db.engine.dispose()
-    print("PASS: private opt-in, only confirmed public bookings, durable dispatch, verified self-mail, no patient details or duplicate sends, and disable/re-enable.")
+    print("PASS: public and desk patient confirmations, optional email, duplicate suppression, appointment cancellation, retry handling and independent practitioner alerts.")

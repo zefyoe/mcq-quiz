@@ -135,6 +135,19 @@ class BookingAlert(db.Model):
     __table_args__ = (db.Index("ix_booking_alert_queue", "subscription", "status", "created_at"),)
 
 
+class PatientConfirmation(db.Model):
+    """One delivery per new booking, including when SQLite reuses an appointment ID."""
+    id = db.Column(db.String(36), primary_key=True)
+    appointment_id = db.Column(db.Integer, nullable=False)
+    booked_at = db.Column(db.DateTime, nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="pending")
+    next_attempt = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (
+        db.UniqueConstraint("appointment_id", "booked_at"),
+        db.Index("ix_patient_confirmation_queue", "status", "next_attempt"),
+    )
+
+
 class GoogleCalendarConnection(db.Model):
     """Private one-way calendar connection for the practice."""
     id = db.Column(db.Integer, primary_key=True)

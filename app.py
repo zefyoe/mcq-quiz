@@ -59,6 +59,7 @@ from appointment_trash import register_appointment_trash
 import reception
 from models import ReceptionGrant, BillingEvent, InvoiceDocumentArchive
 from internal_invoices import register_internal_invoices
+from patient_confirmations import queue_patient_confirmation, confirmation_sender
 from booking_alerts import (
     alert_settings, alert_status, queue_booking_alert, set_alert_mailbox,
     start_booking_alert_worker, wake_booking_alert_worker,
@@ -69,12 +70,12 @@ from wirc_google_calendar import (
 )
 from models import (
     AppointmentBookingSettings, AppointmentMoveReceipt, AppointmentTrash,
-    BookingAlert, BookingAlertSettings, GoogleCalendarConnection, GoogleCalendarEvent,
+    BookingAlert, BookingAlertSettings, PatientConfirmation, GoogleCalendarConnection, GoogleCalendarEvent,
 )
 from practice_settings import (AGENDA_ONLY, APPOINTMENT_PHONE, APPOINTMENT_PHONE_URI, PRACTICE_NAME, PRACTICE_SHORT_NAME,
     PRACTICE_ENGLISH_NAME, PUBLIC_CLOSURE_MESSAGE, PUBLIC_BOOKING_ENABLED, BOOKING_START_DATE, practice_address)
 from inami_ultrasound_catalog import INTERNAL_INAMI_CHOICES, INTERNAL_INAMI_CODES
-from report_mail import ReportMailError, report_mail_configured, send_report_pdf
+from report_mail import ReportMailError, report_mail_configured, send_report_pdf, valid_email
 from gmail_reporting import (GMAIL_SCOPE, google_oauth_configured, google_flow,
                              verified_google_identity, token_cipher, send_gmail_report, send_gmail_invoice)
 from models import InvoiceSettings, PatientInvoice, InvoiceSequence, InvoiceDelivery
@@ -876,6 +877,7 @@ def ensure_appointment_schema() -> None:
     if AGENDA_ONLY:
         BookingAlertSettings.__table__.create(bind=db.engine, checkfirst=True)
         BookingAlert.__table__.create(bind=db.engine, checkfirst=True)
+        PatientConfirmation.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarConnection.__table__.create(bind=db.engine, checkfirst=True)
         GoogleCalendarEvent.__table__.create(bind=db.engine, checkfirst=True)
     for model in (InvoiceSettings,PatientInvoice,InvoiceSequence,InvoiceDelivery,ReceptionGrant,BillingEvent,InvoiceDocumentArchive):
@@ -4693,7 +4695,11 @@ def admin_appointments():
     if AGENDA_ONLY:
         settings = alert_settings()
         google_calendar = calendar_connection()
-        context.update(booking_alert_email=settings.email if settings else None,
+        sender = confirmation_sender(user_has_admin_access)
+        context.update(confirmation_sender=sender.email if sender and google_oauth_configured() else None,
+                       confirmation_issues=PatientConfirmation.query.filter_by(status='unconfirmed').count(),
+                       confirmation_retries=PatientConfirmation.query.filter_by(status='retry').count(),
+                       booking_alert_email=settings.email if settings else None,
                        booking_alert_status=alert_status(settings),
                        google_calendar=google_calendar,
                        calendar_owner=google_calendar is None or google_calendar.user_id == current_user.id)
@@ -4730,7 +4736,7 @@ def admin_book_appointment():
         (patient_name, 255), (patient_email, 255), (patient_phone, 80), (doctor, 255), (notes, 2000)
     )):
         abort(400)
-    if public and (not is_valid_patient_name(patient_name) or (patient_email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", patient_email))
+    if public and (not is_valid_patient_name(patient_name) or (patient_email and not valid_email(patient_email))
                    or inami_code not in PUBLIC_APPOINTMENT_LABELS):
         return jsonify(error="Vérifiez le prénom et le nom complets, l’adresse e-mail et l’examen."), 400
     if public:
@@ -4749,7 +4755,7 @@ def admin_book_appointment():
             return jsonify(error="Ce créneau n’est plus disponible.", slot_unavailable=True), 409
         return redirect(url_for(return_to, date=week_date,
                                 error='Ce créneau se situe en dehors des horaires de consultation.'))
-    if patient_email and "@" not in patient_email:
+    if patient_email and not valid_email(patient_email):
         return redirect(url_for(
             return_to,
             date=week_date,
@@ -4827,6 +4833,7 @@ def admin_book_appointment():
         prescription_data=prescription_data,
     )
     queued_alert = False
+    confirm_by_email = AGENDA_ONLY and bool(patient_email)
     try:
         confirmation_pdf = (create_appointment_confirmation_pdf(
             patient_name=patient_name,
@@ -4854,6 +4861,8 @@ def admin_book_appointment():
             db.session.delete(hold)
         if not public and AGENDA_ONLY:
             reception.event(None, f"Rendez-vous créé · {appointment_report_key(appointment)} · {starts_at}")
+        if confirm_by_email:
+            queue_patient_confirmation(appointment)
         if public and AGENDA_ONLY:
             queued_alert = queue_booking_alert(starts_at)
         db.session.commit()
@@ -4871,12 +4880,14 @@ def admin_book_appointment():
             ),
         ))
 
+    if queued_alert or confirm_by_email:
+        wake_booking_alert_worker()
     if public:
-        if queued_alert:
-            wake_booking_alert_worker()
         response = make_response(confirmation_pdf)
         response.headers["Content-Type"] = "application/pdf"
         response.headers["Content-Disposition"] = 'inline; filename="confirmation-rendez-vous.pdf"'
+        if confirm_by_email:
+            response.headers["X-WIRC-Confirmation"] = "queued"
         return response
     return redirect(url_for(
         return_to,
@@ -5891,7 +5902,7 @@ if not os.environ.get("RENDER") or os.environ.get("RUN_STARTUP_MIGRATIONS") == "
     initialize_database_schema()
 
 if AGENDA_ONLY and os.environ.get("RENDER") and google_oauth_configured():
-    start_booking_alert_worker(app, user_has_admin_access)
+    start_booking_alert_worker(app, user_has_admin_access, agenda_now)
     start_calendar_worker(app, user_has_admin_access, agenda_now)
 
 if __name__ == "__main__":

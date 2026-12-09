@@ -189,6 +189,11 @@ form.addEventListener('submit',async event=>{event.preventDefault();
  if(!response.headers.get('Content-Type')?.includes('application/pdf'))throw new Error('La confirmation PDF n’a pas pu être affichée.');
  confirmationUrl=URL.createObjectURL(await response.blob());
  printConfirmationButton.disabled=true;
+ const notice=document.getElementById('confirmation-email-notice');
+ if(notice){
+   notice.hidden=response.headers.get('X-WIRC-Confirmation')!=='queued';
+   notice.textContent=notice.hidden?'':'Une confirmation sera envoyée à '+data.get('patient_email').trim()+'.';
+ }
  confirmationPreview.src=confirmationUrl;
  modal.hidden=true;confirmationModal.hidden=false;
  window.setTimeout(()=>{if(!confirmationModal.hidden)printConfirmationButton.disabled=false;},1200);

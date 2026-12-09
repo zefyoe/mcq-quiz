@@ -7,7 +7,6 @@ import re
 import secrets
 import uuid
 from base64 import b64encode
-from email.utils import parseaddr
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from flask import abort, jsonify, make_response, render_template, request, url_for
@@ -28,7 +27,7 @@ from practice_settings import AGENDA_ONLY, PRACTICE_NAME, PRACTICE_SHORT_NAME, p
 from payment_qr import payment_account_error, transfer_png
 from inami_ultrasound_catalog import INAMI_ULTRASOUND_BY_CODE, INTERNAL_INAMI_CODES, INTERNAL_INAMI_CHOICES
 from invoice_pdf import create_invoice_pdf, euro
-from report_mail import ReportMailError
+from report_mail import ReportMailError, valid_email
 
 SETTINGS_FIELDS = {'legal_name':255,'display_name':120,'address':700,'enterprise_number':30,
     'doctor_name':255,'doctor_inami':40,'account_holder':255,'iban':50,'bic':20,'email':254,'phone':80,'vat_note':500}
@@ -49,12 +48,6 @@ def money(value):
         return int(amount*100)
     except (ValueError, InvalidOperation):
         raise ValueError('Indiquez un montant de 0 à 10 000 EUR avec deux décimales maximum.') from None
-
-
-def valid_email(value):
-    return (len(value)<=254 and not re.search(r'[\s,;<>()[\]]',value)
-            and bool(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',value))
-            and parseaddr(value)==('',value))
 
 
 def valid_iban(value):

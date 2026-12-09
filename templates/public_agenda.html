@@ -37,7 +37,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="slot_start" id="slot-start">
 <label>Quel examen souhaitez-vous ? <span>(obligatoire)</span><select name="inami_code" required><option value="" selected disabled>Choisissez un examen</option>{% for group, entries in appointment_groups %}<optgroup label="{{ group }}">{% for code,label in entries %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
 <label class="agenda-half-field">Prénom et nom complets<input name="patient_name" required minlength="5" maxlength="255" autocomplete="name" aria-describedby="patient-name-help"></label><small id="patient-name-help">Indiquez au moins le prénom et le nom (5 lettres minimum).</small>
-<label class="agenda-half-field">E-mail (facultatif)<input name="patient_email" type="email" maxlength="255" autocomplete="email"></label>
+<label class="agenda-half-field">{{ "E-mail de confirmation (facultatif)" if agenda_only else "E-mail (facultatif)" }}<input name="patient_email" type="email" maxlength="255" autocomplete="email"></label>
 <label class="agenda-half-field">Téléphone du patient (facultatif)<input name="patient_phone" type="tel" maxlength="80" autocomplete="off"></label>
 
 <label>Ordonnance <span>facultative · PDF, JPG, PNG ou WEBP · maximum 10 Mo</span><input type="file" name="prescription_file" accept=".pdf,image/jpeg,image/png,image/webp"></label>
@@ -45,7 +45,7 @@
 <div class="appointment-modal agenda-confirmation-modal" id="confirmation-modal" hidden>
 <div class="appointment-modal-backdrop"></div>
 <section class="appointment-modal-card agenda-confirmation-card" role="dialog" aria-modal="true" aria-labelledby="confirmation-title">
-<div class="agenda-confirmation-heading"><div><p class="appointment-eyebrow">RENDEZ-VOUS CONFIRMÉ</p><h2 id="confirmation-title">Votre confirmation à imprimer</h2><p>Ce document A4 est disponible uniquement maintenant. Imprimez-le ou fermez cette fenêtre.</p></div></div>
+<div class="agenda-confirmation-heading"><div><p class="appointment-eyebrow">RENDEZ-VOUS CONFIRMÉ</p><h2 id="confirmation-title">Votre confirmation à imprimer</h2>{% if agenda_only %}<p id="confirmation-email-notice" hidden></p>{% endif %}<p>Ce document A4 est disponible uniquement maintenant. Imprimez-le ou fermez cette fenêtre.</p></div></div>
 <iframe id="confirmation-preview" title="Aperçu de la confirmation de rendez-vous" referrerpolicy="no-referrer"></iframe>
 <div class="agenda-confirmation-actions"><button type="button" class="appointment-submit-button" id="print-confirmation">Imprimer</button><button type="button" class="agenda-confirmation-close" id="close-confirmation">Fermer</button></div>
 </section></div>

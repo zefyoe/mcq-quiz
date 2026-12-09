@@ -14,7 +14,7 @@ from google.auth.exceptions import GoogleAuthError
 import requests
 
 from report_mail import ReportMailError
-from practice_settings import PRACTICE_NAME
+from practice_settings import APPOINTMENT_PHONE, PRACTICE_NAME, practice_address
 
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", GMAIL_SCOPE]
@@ -55,6 +55,10 @@ class GmailConnectionError(ReportMailError):
     """The Gmail request could not be authenticated before sending."""
 
 
+class GmailRejectedError(ReportMailError):
+    """Gmail explicitly rejected the send request."""
+
+
 def send_gmail_message(*, connection, secret, recipient, message_key, subject, body, pdf=None, filename=None):
     try:
         refresh_token = token_cipher(secret).decrypt(connection.encrypted_refresh_token.encode()).decode()
@@ -77,6 +81,8 @@ def send_gmail_message(*, connection, secret, recipient, message_key, subject, b
     try:
         response = requests.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
             headers={"Authorization": "Bearer " + credentials.token}, json={"raw": raw}, timeout=20)
+        if response.status_code in (401, 403, 429):
+            raise GmailRejectedError("Gmail a refusé la demande. Vérifiez la connexion et le quota d’envoi.")
         response.raise_for_status()
         result = response.json()
         if not result.get("id"):
@@ -110,4 +116,15 @@ def send_gmail_booking_alert(*, connection, secret, starts_at, alert_id):
         subject="WIRC · Nouveau rendez-vous",
         body=f"Un rendez-vous a été confirmé pour le {moment} (heure de Bruxelles).\n\n"
              "Ouvrir l’agenda interne : https://wirc.be/admin/appointments\n",
+    )
+
+def send_patient_confirmation(*, connection, secret, recipient, starts_at, confirmation_id):
+    return send_gmail_message(
+        connection=connection, secret=secret, recipient=recipient,
+        message_key="wirc-confirmation-" + confirmation_id,
+        subject="Confirmation de votre rendez-vous · WIRC",
+        body=(f"Bonjour,\n\nVotre rendez-vous est confirmé pour le {starts_at:%d/%m/%Y} "
+              f"à {starts_at:%H:%M} (heure de Bruxelles).\n\n"
+              f"Lieu : {practice_address()}\n\nPour modifier ou annuler votre rendez-vous, "
+              f"appelez le {APPOINTMENT_PHONE}.\n\n{PRACTICE_NAME}"),
     )

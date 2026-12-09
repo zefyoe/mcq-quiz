@@ -142,6 +142,12 @@
               </button>
             </form>
           </section>
+          <section class="public-booking-mode booking-alerts" aria-label="Confirmations patients">
+            <div><strong>Confirmations patients</strong><span class="agenda-setting-status">{{ confirmation_sender or 'Connectez le compte Gmail du cabinet pour envoyer les confirmations.' }}</span>
+              {% if confirmation_retries %}<span class="agenda-setting-status">{{ confirmation_retries }} en attente · nouvelle tentative automatique</span>{% endif %}
+              {% if confirmation_issues %}<span class="agenda-setting-status">{{ confirmation_issues }} envoi(s) à vérifier dans Gmail</span>{% endif %}
+            </div>
+          </section>
           <section class="public-booking-mode booking-alerts" id="google-calendar" aria-labelledby="google-calendar-label">
             <div>
               <strong id="google-calendar-label">Google Agenda</strong>

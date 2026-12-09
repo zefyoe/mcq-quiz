@@ -8,6 +8,7 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from gmail_reporting import GmailConnectionError, send_gmail_booking_alert
+from patient_confirmations import deliver_patient_confirmation
 from models import BookingAlert, BookingAlertSettings, GmailConnection, User, db
 from report_mail import ReportMailError
 
@@ -112,14 +113,18 @@ def deliver_booking_alert(*, secret, can_use_account):
     return True
 
 
-def start_booking_alert_worker(app, can_use_account):
+def start_booking_alert_worker(app, can_use_account, local_now):
     def run():
         while True:
             _wakeup.clear()
             try:
                 with app.app_context():
-                    while deliver_booking_alert(secret=app.secret_key, can_use_account=can_use_account):
-                        pass
+                    while True:
+                        patient = deliver_patient_confirmation(secret=app.secret_key, can_use_account=can_use_account,
+                                                               local_now=local_now)
+                        practitioner = deliver_booking_alert(secret=app.secret_key, can_use_account=can_use_account)
+                        if not (patient or practitioner):
+                            break
             except SQLAlchemyError:
                 app.logger.warning("Booking alert storage unavailable; will check again.")
             except Exception:
