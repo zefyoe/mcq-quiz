@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 
 with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
@@ -25,8 +26,10 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
     )
     os.environ.pop("RENDER", None)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from app import app, user_has_admin_access
-    from booking_alerts import deliver_booking_alert
+    from app import app, appointment_report_key, user_has_admin_access
+    from booking_alerts import CANCELLATIONS, deliver_booking_alert, deliver_cancellation_alert
+    from wirc_google_calendar import pending_changes, sync_event
+    from models import GoogleCalendarEvent
     from patient_confirmations import deliver_patient_confirmation
     from models import PatientConfirmation
     from gmail_reporting import GmailConnectionError
@@ -175,17 +178,71 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
             assert cancel(link).status_code == 409
         with app.app_context():
             assert Appointment.query.count()==6
+            assert not BookingAlert.query.filter_by(subscription=CANCELLATIONS).count()
             moved = Appointment.query.filter_by(starts_at=datetime(2026,12,3,8,50)).one()
-            moved.starts_at=datetime(2026,12,3,10,40)
+            payload = dict(csrf_token=admin_csrf, appointment_id=moved.id, move_token=str(uuid4()),
+                expected_start=moved.starts_at.isoformat(), expected_key=appointment_report_key(moved),
+                target_start="2026-12-10T10:40", notify_patient="1")
+            day = datetime(2026,12,3)
+            key, timing = next((key, timing) for key,timing in pending_changes(day)
+                               if timing[0] == datetime(2026,12,3,8,10))
+            db.session.add(GoogleCalendarEvent(booking_key=key, event_id="fake-event", synced=True,
+                starts_at=timing[0], duration_minutes=timing[1]))
             db.session.commit()
+        slots = admin.get("/admin/appointments/desk/slots?date=2026-12-10", base_url=base).json["slots"]
+        assert payload["target_start"] in slots
+        assert "2026-12-03T08:10" not in admin.get("/admin/appointments/desk/slots?date=2026-12-03", base_url=base).json["slots"]
+        with patch("appointment_moves.wake_calendar_worker") as wake_move:
+            for _ in range(2):
+                result = admin.post("/admin/appointments/move", base_url=base, data=payload)
+                assert result.status_code==200, result.json
+            wake_move.assert_called_once_with()
+        with app.app_context(), patch("patient_confirmations.send_patient_confirmation") as send:
+            assert deliver() and not deliver()
+            send.assert_called_once()
+            assert send.call_args.kwargs["recipient"] == "desk@example.invalid"
+            new_link = send.call_args.kwargs["cancel_url"].split("#")[1]
+        assert cancel(new_link, "preview").json == {"moment":"10/12/2026 à 10:40"}
         assert cancel(links["08:50"]).status_code==409
-        assert cancel(link).json == {"cancelled":True}
-        assert cancel(link).status_code == 409
+        with patch("patient_cancellations.wake_calendar_worker") as wake:
+            assert cancel(link).json == {"cancelled":True}
+            assert cancel(link).status_code == 409
+            wake.assert_called_once_with()
+        def cancellation():
+            return deliver_cancellation_alert(secret=app.secret_key, can_use_account=user_has_admin_access)
+        with app.app_context(), patch("wirc_google_calendar.calendar_request") as google:
+            assert pending_changes(day)[0] == (key, None)
+            assert sync_event("test-token", "test-calendar", key, None)
+            google.assert_called_once_with("test-token", "DELETE",
+                "/calendars/test-calendar/events/fake-event?sendUpdates=none")
+            assert not GoogleCalendarEvent.query.count()
+        with app.app_context(), patch("gmail_reporting.Credentials", return_value=credentials), \
+                patch("gmail_reporting.token_cipher", return_value=cipher), \
+                patch("gmail_reporting.requests.post", return_value=response) as transport:
+            assert cancellation() and not cancellation()
+            assert BookingAlert.query.filter_by(subscription=CANCELLATIONS).one().status=="sent"
+            assert transport.call_count==1
+            raw = transport.call_args.kwargs["json"]["raw"]
+            notice = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(raw))
+            assert notice["To"] == notice["From"] == "y@bymed.be"
+            assert "annulé" in notice["Subject"]
+            body = notice.get_body().get_content()
+            assert "03/12/2026 à 08:10" in body and "?date=2026-12-03" in body
+            assert all(value not in body for value in ("Fictif", "459712", "patient@example.invalid", link))
         trash = admin.get("/admin/appointments/trash",base_url=base).json["items"]
         assert len(trash)==1 and trash[0]["patient_cancelled"]
         assert book("2026-12-03T08:10", "").status_code==200
         assert cancel(link).status_code==409
         assert cancel(links["08:20"]).status_code==200
+        with app.app_context(), patch("booking_alerts.send_gmail_message", side_effect=GmailConnectionError("expired")):
+            assert cancellation() and not cancellation()
+            retry = BookingAlert.query.filter_by(subscription=CANCELLATIONS, status="retry").one()
+            retry.attempted_at -= timedelta(minutes=6)
+            db.session.commit()
+        with app.app_context(), patch("booking_alerts.send_gmail_message", side_effect=ReportMailError("timeout")) as send:
+            assert cancellation() and not cancellation()
+            assert send.call_count==1
+            assert BookingAlert.query.filter_by(subscription=CANCELLATIONS, status="unconfirmed").count()==1
         trash = admin.get("/admin/appointments/trash",base_url=base).json["items"]
         restored = next(r for r in trash if r["starts_at"]=="2026-12-03T08:20")
         assert admin.post("/admin/appointments/trash/"+restored["token"]+"/restore",base_url=base,
@@ -217,4 +274,4 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
 
     with app.app_context():
         db.engine.dispose()
-    print("PASS: public and desk patient confirmations, optional email, duplicate suppression, appointment cancellation, retry handling and independent practitioner alerts.")
+    print("PASS: patient confirmations, cross-week moves with renewed link, automatic cancellation alerts, Google removal, retry handling and duplicate suppression.")

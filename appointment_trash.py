@@ -13,6 +13,7 @@ from sqlalchemy.orm import load_only
 
 from appointment_moves import is_empty_legacy_claim
 import reception
+from wirc_google_calendar import wake_calendar_worker
 from models import db, Appointment, AppointmentHold, AppointmentReport, AppointmentPatientDetails, InternalRegisterExclusion, AppointmentTrash, PatientInvoice
 
 
@@ -138,6 +139,7 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
             if not archive_booking(record, key, token, fingerprint, current_user.id):
                 return fail("Ce rendez-vous vient de changer. Actualisez l’agenda.")
             db.session.commit()
+            wake_calendar_worker()
             return jsonify(ok=True,trash_token=token,previous_start=expected.isoformat(timespec="minutes"))
         except SQLAlchemyError:
             db.session.rollback()
@@ -197,6 +199,7 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
                         item.context_key=new_key
             row.restored_at=now()
             db.session.commit()
+            wake_calendar_worker()
             return jsonify(ok=True,starts_at=start.isoformat(timespec="minutes"))
         except SQLAlchemyError:
             return fail("Rétablissement non confirmé. Réessayez : les données restent dans la corbeille.",503)

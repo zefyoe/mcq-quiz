@@ -2,6 +2,7 @@
 (() => {
   const $=id=>document.getElementById(id), dialog=$('move-appointment-dialog');
   const agenda=window.internalAgenda, trashDrop=$('appointment-trash-drop'), trashDialog=$('appointment-trash-dialog');
+  const dateDrop=$('appointment-date-drop'), picker=$('move-date-picker'), dateInput=$('move-date');
   let gesture=null, picked=null, pending=null, busy=false, ignoreClickUntil=0;
   const stampLabel=stamp=>new Date(stamp).toLocaleString('fr-BE',{dateStyle:'full',timeStyle:'short'});
   function notify(message,error=false) {
@@ -10,12 +11,14 @@
   }
   function sourceOf(card) {
     return {kind:card.dataset.moveKind,id:card.dataset.moveId,start:card.dataset.moveStart,
+      emailAvailable:Boolean(card.querySelector('[data-move-mail]')),
       key:card.dataset.moveKey,name:card.dataset.moveName,duration:Number(card.dataset.moveDuration)||10};
   }
   function clearHighlights() {
     document.querySelectorAll('.move-target-valid,.move-target-invalid,.move-source').forEach(e=>e.classList.remove('move-target-valid','move-target-invalid','move-source'));
     document.body.classList.remove('appointment-picking');
     trashDrop.classList.remove('is-target');
+    dateDrop?.classList.remove('is-target');
   }
   function clearPick() {picked=null;clearHighlights();}
   function highlightSource(source) {
@@ -52,10 +55,15 @@
     const error=validate(source,cell);
     clearPick();
     if(error) {notify(error,true);return;}
+    proposeTime(source,cell.dataset.start);
+  }
+  function proposeTime(source,target) {
     if(agenda.availabilityIsBusy()) {notify('Attendez la fin de la modification des horaires.',true);return;}
     if(window.internalReporting&&!window.internalReporting.close()) return;
     if(window.internalHistory&&!window.internalHistory.close()) return;
-    pending={source,target:cell.dataset.start,mode:'move',token:crypto.randomUUID(),attempted:false};
+    pending={source,target,mode:'move',token:crypto.randomUUID(),attempted:false};
+    $('move-mail-option').hidden=!source.emailAvailable;
+    $('move-send-mail').checked=false;
     $('move-appointment-title').textContent='Déplacer le rendez-vous ?';
     $('confirm-appointment-move').textContent='Oui, déplacer';
     $('confirm-appointment-move').classList.remove('trash-confirm-button');
@@ -68,12 +76,69 @@
     dialog.hidden=false;document.body.classList.add('appointment-modal-open');
     dialog.querySelector('button[data-cancel-move]').focus();
   }
+  // Keep the source in memory while browsing other weeks. Only the final
+  // confirmation submits a move, with the original identity and time.
+  let dateSource=null, requestId=0;
+  function shiftWeek(day, weeks) {
+    const date=new Date(day+'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate()+7*weeks);
+    return date.toISOString().slice(0,10);
+  }
+  function chooseDate(source) {
+    if(busy||pending||!trashDialog.hidden||agenda.availabilityIsBusy()) return;
+    clearPick();
+    if(window.internalReporting&&!window.internalReporting.close()) return;
+    if(window.internalHistory&&!window.internalHistory.close()) return;
+    dateSource=source;
+    $('move-date-source').textContent=source.name+' · '+stampLabel(source.start);
+    const next=shiftWeek(source.start.slice(0,10),1);
+    dateInput.value=next<dateInput.min?dateInput.min:next;
+    picker.showModal();
+    loadTimes();
+  }
+  async function loadTimes() {
+    const id=++requestId, source=dateSource, day=dateInput.value;
+    const times=$('move-date-times'), status=$('move-date-status');
+    times.replaceChildren();
+    const valid=dateInput.validity.valid;
+    picker.querySelector('[data-week="-1"]').disabled=!valid||shiftWeek(day,-1)<dateInput.min;
+    picker.querySelector('[data-week="1"]').disabled=!valid||shiftWeek(day,1)>dateInput.max;
+    if(!valid) {status.textContent='Choisissez une date à partir d’aujourd’hui.';return;}
+    status.textContent='Recherche des créneaux libres…';
+    try {
+      const result=await agenda.request(picker.dataset.slots+'?date='+encodeURIComponent(day));
+      if(id!==requestId||!picker.open) return;
+      const free=new Set(result.slots);
+      for(const stamp of free) {
+        let fits=true;
+        for(let offset=10;offset<source.duration;offset+=10) {
+          if(!free.has(addMinutes(stamp,offset))) {fits=false;break;}
+        }
+        if(!fits) continue;
+        const button=document.createElement('button');
+        button.type='button';button.textContent=stamp.slice(11,16);
+        button.addEventListener('click',()=>{picker.close();proposeTime(source,stamp);});
+        times.append(button);
+      }
+      const label=new Date(day+'T12:00:00').toLocaleDateString('fr-BE',{dateStyle:'full'});
+      status.textContent=times.childElementCount?'Créneaux libres · '+label:'Aucun créneau libre le '+label+'.';
+    } catch(error) {
+      if(id===requestId) status.textContent=error.message;
+    }
+  }
+  picker?.addEventListener('close',()=>{dateSource=null;requestId++;});
+  dateInput?.addEventListener('input',loadTimes);
+  picker?.querySelectorAll('[data-week]').forEach(button=>button.addEventListener('click',()=>{
+    dateInput.value=shiftWeek(dateInput.value,Number(button.dataset.week));
+    loadTimes();
+  }));
   function proposeTrash(source) {
     clearPick();
     if(agenda.availabilityIsBusy()) {notify('Attendez la fin de la modification des horaires.',true);return;}
     if(window.internalReporting&&!window.internalReporting.close()) return;
     if(window.internalHistory&&!window.internalHistory.close()) return;
     pending={source,mode:'trash',token:crypto.randomUUID(),attempted:false};
+    $('move-mail-option').hidden=true;
     $('move-appointment-title').textContent='Retirer ce rendez-vous de l’agenda ?';
     $('confirm-appointment-move').textContent='Oui, mettre à la corbeille';
     $('confirm-appointment-move').classList.add('trash-confirm-button');
@@ -92,7 +157,10 @@
     body.set('csrf_token',dialog.dataset.csrf);body.set('move_token',operation.token);
     body.set('appointment_id',source.id);body.set('reservation_start',source.kind==='reservation'?source.start:'');
     body.set('expected_start',source.start);body.set('expected_key',source.key);
-    if(operation.mode==='move') body.set('target_start',operation.target);
+    if(operation.mode==='move') {
+      body.set('target_start',operation.target);
+      if(source.emailAvailable&&$('move-send-mail').checked) body.set('notify_patient','1');
+    }
     dialog.querySelectorAll('button').forEach(e=>{e.disabled=true;});
     const trash=operation.mode==='trash';
     $('move-confirm-error').textContent=trash?'Retrait en cours…':'Déplacement en cours…';
@@ -167,6 +235,7 @@
     if(y<35) window.scrollBy(0,-10);else if(y>innerHeight-35) window.scrollBy(0,10);
     const hit=document.elementFromPoint(x,y), overTrash=Boolean(hit?.closest('#appointment-trash-drop'));
     trashDrop.classList.toggle('is-target',overTrash);
+    dateDrop?.classList.toggle('is-target',Boolean(hit?.closest('#appointment-date-drop')));
     const cell=hit?.closest('.appointment-slot-cell');
     preview(source,cell);
     gesture.frame=requestAnimationFrame(animate);
@@ -196,7 +265,12 @@
     if(!gesture||gesture.id!==event.pointerId) return;
     const hit=document.elementFromPoint(event.clientX,event.clientY), cell=hit?.closest('.appointment-slot-cell'), overTrash=Boolean(hit?.closest('#appointment-trash-drop'));
     const previous=endGesture();
-    if(previous.active) {ignoreClickUntil=performance.now()+500;event.preventDefault();if(overTrash) proposeTrash(previous.source);else propose(previous.source,cell);}
+    if(previous.active) {
+      ignoreClickUntil=performance.now()+500;event.preventDefault();
+      if(overTrash) proposeTrash(previous.source);
+      else if(hit?.closest('#appointment-date-drop')) chooseDate(previous.source);
+      else propose(previous.source,cell);
+    }
   });
   document.addEventListener('pointercancel',()=>{endGesture();});
   window.addEventListener('blur',()=>{endGesture();});
@@ -204,6 +278,11 @@
   document.addEventListener('click',event=>{
     if(event.target.closest('#appointment-trash-drop')&&picked) {event.preventDefault();event.stopImmediatePropagation();proposeTrash(picked);return;}
     if(performance.now()<ignoreClickUntil&&event.target.closest('.appointment-calendar-grid')) {event.preventDefault();event.stopImmediatePropagation();return;}
+    const other=event.target.closest('[data-other-date]');
+    if(other||(picked&&event.target.closest('#appointment-date-drop'))) {
+      event.preventDefault();event.stopImmediatePropagation();
+      chooseDate(other?sourceOf(other.closest('[data-move-card]')):picked);return;
+    }
     const handle=event.target.closest('[data-move-handle]');
     if(handle) {
       event.preventDefault();event.stopImmediatePropagation();
@@ -216,6 +295,7 @@
     if(picked&&cell) {event.preventDefault();event.stopImmediatePropagation();propose(picked,cell);}
   },true);
   document.addEventListener('keydown',event=>{
+    if(picker?.open) return;
     if(event.key==='Escape') {endGesture();cancel();closeTrash();clearPick();}
     const modal=!dialog.hidden?dialog:!trashDialog.hidden?trashDialog:null;
     if(event.key==='Tab'&&modal) {

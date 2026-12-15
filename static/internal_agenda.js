@@ -97,6 +97,7 @@
     } else replacement.textContent = 'Fermé par le cabinet';
     current?.replaceWith(replacement);
     cell.classList.toggle('is-open', isOpen);
+    cell.dataset.dropState = isOpen ? 'free' : 'closed';
     form.elements.is_open.value = isOpen ? '0' : '1';
     form.querySelector('button').textContent = isOpen ? 'Fermer' : 'Ouvrir';
     const counter = document.querySelector('[data-available-count]');

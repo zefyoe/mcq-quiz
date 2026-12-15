@@ -19,6 +19,19 @@ def queue_patient_confirmation(appointment):
     ))
 
 
+def queue_move_confirmation(appointment):
+    # Keep one job per appointment. Rotate its ID so an earlier link cannot
+    # revive even if the patient eventually returns to the original time.
+    job = PatientConfirmation.query.filter_by(appointment_id=appointment.id,
+        booked_at=appointment.created_at).with_for_update().first()
+    if job is None:
+        queue_patient_confirmation(appointment)
+    else:
+        job.id = str(uuid4())
+        job.status = "pending"
+        job.next_attempt = datetime.utcnow()
+
+
 def confirmation_sender(can_use_account):
     # Use the practice owner's connected Gmail, even when self-notifications are off.
     owner = User.query.filter_by(email="y@bymed.be").first()

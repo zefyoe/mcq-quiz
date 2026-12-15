@@ -11,6 +11,8 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.orm import load_only
 
 import reception
+from wirc_google_calendar import wake_calendar_worker
+from report_mail import valid_email
 from models import db, Appointment, AppointmentHold, AppointmentReport, AppointmentPatientDetails, InternalRegisterExclusion, AppointmentMoveReceipt, PatientInvoice
 
 
@@ -25,7 +27,8 @@ def is_empty_legacy_claim(claim, record_key):
             and db.session.get(InternalRegisterExclusion,key) is None)
 
 
-def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token, now, parse_slot, slot_open, claim_slot, record_key):
+def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token, now, parse_slot, slot_open,
+                               claim_slot, record_key, queue_confirmation=None, wake_mail=None):
     def receipt_payload(receipt):
         return dict(ok=True, starts_at=receipt.target_start.isoformat(timespec="minutes"),
             previous_start=receipt.previous_start.isoformat(timespec="minutes"), kind=receipt.source_kind,
@@ -54,7 +57,11 @@ def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token
             return jsonify(error="L’horaire initial est invalide. Actualisez l’agenda."),400
         if not target or not re.fullmatch(r"[0-9a-fA-F-]{36}",token) or not re.fullmatch(r"[0-9a-f]{64}",expected_key) or bool(aid)==bool(reservation):
             return jsonify(error="Choisissez un rendez-vous et un créneau valides."),400
-        fingerprint=hashlib.sha256(json.dumps([aid,reservation,expected.isoformat(),expected_key,target.isoformat()],separators=(",",":")).encode()).hexdigest()
+        notify_patient = values.get("notify_patient") == "1"
+        identity = [aid,reservation,expected.isoformat(),expected_key,target.isoformat()]
+        if notify_patient:
+            identity.append("notify")
+        fingerprint=hashlib.sha256(json.dumps(identity,separators=(",",":")).encode()).hexdigest()
         receipt=db.session.get(AppointmentMoveReceipt,token)
         if receipt:
             if receipt.fingerprint!=fingerprint or receipt.requested_by!=current_user.id:
@@ -88,6 +95,8 @@ def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token
                 return fail("Le rendez-vous n’existe plus. Actualisez l’agenda.",404)
             if record.starts_at!=expected or record_key(record)!=expected_key:
                 return fail("Ce rendez-vous a déjà changé dans une autre fenêtre. Actualisez l’agenda.")
+            if notify_patient and (not aid or not queue_confirmation or not valid_email(record.patient_email or "")):
+                return fail("Adresse e-mail indisponible. Décochez l’envoi pour déplacer le rendez-vous.",400)
             if target==record.starts_at:
                 return fail("Choisissez un autre créneau.",400)
             if target<=now():
@@ -167,7 +176,12 @@ def register_appointment_moves(app, *, admin_required, ensure_schema, csrf_token
             receipt=AppointmentMoveReceipt(token=token,fingerprint=fingerprint,source_kind="appointment" if aid else "reservation",
                 appointment_id=aid,previous_start=expected,target_start=target,context_key=new_key,requested_by=current_user.id)
             db.session.add(receipt)
+            if notify_patient:
+                queue_confirmation(record)
             db.session.commit()
+            wake_calendar_worker()
+            if notify_patient:
+                wake_mail()
             return jsonify(**receipt_payload(receipt))
         except (IntegrityError,StaleDataError):
             return fail("Le rendez-vous ou le créneau a changé pendant le déplacement. Actualisez l’agenda.")

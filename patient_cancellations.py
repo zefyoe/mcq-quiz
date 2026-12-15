@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from appointment_moves import is_empty_legacy_claim
 from appointment_trash import PATIENT_CANCELLATION, archive_booking
+from wirc_google_calendar import wake_calendar_worker
 from models import (Appointment, AppointmentHold, AppointmentReport, BillingEvent,
                     PatientConfirmation, PatientInvoice, db)
 
@@ -28,7 +29,7 @@ def cancellation_link(secret, job_id, starts_at, email):
     return f"https://wirc.be/agenda/annuler#{job_id}.{signature}"
 
 
-def register_patient_cancellations(app, *, ensure_schema, csrf_token, now, record_key):
+def register_patient_cancellations(app, *, ensure_schema, csrf_token, now, record_key, queue_alert, wake_mail):
     @app.get("/agenda/annuler")
     def cancellation_page():
         response = make_response(render_template("cancel_booking.html", csrf_token=csrf_token()))
@@ -86,10 +87,13 @@ def register_patient_cancellations(app, *, ensure_schema, csrf_token, now, recor
             fingerprint = hashlib.sha256(token.encode()).hexdigest()
             if not archive_booking(record, key, str(uuid4()), fingerprint, PATIENT_CANCELLATION):
                 return unavailable()
+            queue_alert(job_id, record.starts_at)
             if invoice:
                 db.session.add(BillingEvent(invoice_id=invoice.id, actor="Patient",
                                             message="Rendez-vous annulé via le lien de confirmation"))
             db.session.commit()
+            wake_calendar_worker()
+            wake_mail()
             return jsonify(cancelled=True)
         except SQLAlchemyError:
             db.session.rollback()

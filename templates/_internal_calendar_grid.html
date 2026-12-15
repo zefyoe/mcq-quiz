@@ -20,7 +20,10 @@
                   {% if slot %}
                   {% if slot.appointment %}
                     <article class="appointment-slot appointment-slot-booked" data-move-card data-move-kind="appointment" data-move-id="{{ slot.appointment.id }}" data-move-start="{{ slot.appointment.starts_at.isoformat() }}" data-move-key="{{ slot.move_key }}" data-move-name="{{ slot.appointment.patient_name }}" data-move-duration="{{ slot.appointment.duration_minutes }}" aria-label="{{ l10n('Ingeplande afspraak', 'Scheduled appointment', 'Rendez-vous planifié') }} {{ slot.day_name }} {{ slot.starts_at.strftime('%d/%m') }} {{ l10n('om', 'at', 'à') }} {{ slot.starts_at.strftime('%H:%M') }}">
-                      <button type="button" class="appointment-move-handle" data-move-handle aria-label="Déplacer le rendez-vous de {{ slot.appointment.patient_name }}" title="Glisser vers une case libre, ou cliquer puis choisir un créneau">⠿ <span>Déplacer</span></button>
+                      <div class="appointment-move-tools"{% if agenda_only and slot.appointment.patient_email %} data-move-mail{% endif %}>
+                        <button type="button" class="appointment-move-handle" data-move-handle aria-label="Déplacer le rendez-vous de {{ slot.appointment.patient_name }}" title="Glisser vers une case libre, ou cliquer puis choisir un créneau">⠿ <span>Déplacer</span></button>
+                        {% if agenda_only %}<button type="button" class="appointment-move-handle" data-other-date aria-haspopup="dialog">Autre date</button>{% endif %}
+                      </div>
                       <span class="appointment-slot-time">{{ slot.appointment.starts_at.strftime('%H:%M') }} - {{ (slot.appointment.starts_at + timedelta(minutes=slot.appointment.duration_minutes)).strftime('%H:%M') }}</span>
                       <strong>{{ report_link(slot.appointment.patient_name, appointment_type_labels.get(slot.appointment.inami_code or slot.appointment.appointment_type, slot.appointment.appointment_type), slot.appointment.starts_at, slot.appointment.id) }}</strong>
                       {% set appointment_label_key = slot.appointment.inami_code or slot.appointment.appointment_type %}
@@ -44,7 +47,10 @@
                   {% elif slot.reservation %}
                     {% set reservation_data = slot.reservation.draft %}
                     <article class="appointment-slot appointment-slot-booked" data-move-card data-move-kind="reservation" data-move-id="" data-move-start="{{ slot.reservation.starts_at.isoformat() }}" data-move-key="{{ slot.move_key }}" data-move-name="{{ reservation_data.get('patient_name') or 'Formulaire en cours' }}" data-move-duration="10" aria-label="Réservation enregistrée">
-                      <button type="button" class="appointment-move-handle" data-move-handle aria-label="Déplacer la réservation de {{ reservation_data.get('patient_name') or 'ce patient' }}" title="Glisser vers une case libre, ou cliquer puis choisir un créneau">⠿ <span>Déplacer</span></button>
+                      <div class="appointment-move-tools">
+                        <button type="button" class="appointment-move-handle" data-move-handle aria-label="Déplacer la réservation de {{ reservation_data.get('patient_name') or 'ce patient' }}" title="Glisser vers une case libre, ou cliquer puis choisir un créneau">⠿ <span>Déplacer</span></button>
+                        {% if agenda_only %}<button type="button" class="appointment-move-handle" data-other-date aria-haspopup="dialog">Autre date</button>{% endif %}
+                      </div>
                       <span class="appointment-slot-time">{{ slot.starts_at.strftime('%H:%M') }}</span>
                       <strong>{{ report_link(reservation_data.get('patient_name') or 'Formulaire en cours', appointment_type_labels.get(reservation_data.get('inami_code', ''), 'Examen à compléter'), slot.starts_at, reservation_start=slot.starts_at.isoformat(timespec='minutes')) }}</strong>
                       {% set reservation_code = reservation_data.get('inami_code', '') %}

@@ -59,15 +59,15 @@ from appointment_trash import register_appointment_trash
 import reception
 from models import ReceptionGrant, BillingEvent, InvoiceDocumentArchive
 from internal_invoices import register_internal_invoices
-from patient_confirmations import queue_patient_confirmation, confirmation_sender
+from patient_confirmations import queue_move_confirmation, queue_patient_confirmation, confirmation_sender
 from patient_cancellations import register_patient_cancellations
 from booking_alerts import (
-    alert_settings, alert_status, queue_booking_alert, set_alert_mailbox,
+    CANCELLATIONS, alert_settings, alert_status, queue_booking_alert, queue_cancellation_alert, set_alert_mailbox,
     start_booking_alert_worker, wake_booking_alert_worker,
 )
 from wirc_google_calendar import (
     CALENDAR_SCOPE, CALENDAR_SCOPES, CalendarError, calendar_connection,
-    start_calendar_worker, store_calendar_consent,
+    start_calendar_worker, store_calendar_consent, wake_calendar_worker,
 )
 from models import (
     AppointmentBookingSettings, AppointmentMoveReceipt, AppointmentTrash,
@@ -4700,6 +4700,8 @@ def admin_appointments():
         context.update(confirmation_sender=sender.email if sender and google_oauth_configured() else None,
                        confirmation_issues=PatientConfirmation.query.filter_by(status='unconfirmed').count(),
                        confirmation_retries=PatientConfirmation.query.filter_by(status='retry').count(),
+                       cancellation_issues=BookingAlert.query.filter_by(subscription=CANCELLATIONS, status='unconfirmed').count(),
+                       cancellation_retries=BookingAlert.query.filter_by(subscription=CANCELLATIONS, status='retry').count(),
                        booking_alert_email=settings.email if settings else None,
                        booking_alert_status=alert_status(settings),
                        google_calendar=google_calendar,
@@ -4881,6 +4883,8 @@ def admin_book_appointment():
             ),
         ))
 
+    if AGENDA_ONLY:
+        wake_calendar_worker()
     if queued_alert or confirm_by_email:
         wake_booking_alert_worker()
     if public:
@@ -5200,6 +5204,8 @@ def admin_cancel_appointment(appointment_id):
     db.session.delete(appointment)
     AppointmentHold.query.filter_by(starts_at=appointment.starts_at).delete()
     db.session.commit()
+    if AGENDA_ONLY:
+        wake_calendar_worker()
     return redirect(url_for(
         "admin_appointments",
         date=week_date,
@@ -5861,7 +5867,8 @@ register_historical_dossiers(app, admin_required=admin_required, ensure_schema=e
     practice_address=APPOINTMENT_PRACTICE_ADDRESS, all_patient_rows=all_internal_patient_rows)
 
 register_appointment_moves(app, admin_required=desk_required, ensure_schema=ensure_appointment_schema,
-    csrf_token=agenda_token, now=agenda_now, parse_slot=parse_appointment_slot,
+    queue_confirmation=queue_move_confirmation if AGENDA_ONLY else None, wake_mail=wake_booking_alert_worker,
+    csrf_token=agenda_token, now=lambda: agenda_now(), parse_slot=parse_appointment_slot,
     slot_open=appointment_slot_is_open, claim_slot=claim_agenda_slot, record_key=appointment_report_key)
 
 register_appointment_trash(app, admin_required=desk_required, ensure_schema=ensure_appointment_schema,
@@ -5881,6 +5888,7 @@ def billing_gmail():
 
 if AGENDA_ONLY:
     register_patient_cancellations(app, ensure_schema=ensure_appointment_schema, csrf_token=agenda_token,
+                                   queue_alert=queue_cancellation_alert, wake_mail=wake_booking_alert_worker,
                                    now=lambda: agenda_now(), record_key=appointment_report_key)
 
 reception.register_access(app,admin_required,agenda_token,ensure_appointment_schema)

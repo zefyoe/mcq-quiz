@@ -27,6 +27,10 @@ BATCH_SIZE = 10
 _wakeup = Event()
 
 
+def wake_calendar_worker():
+    _wakeup.set()
+
+
 class CalendarError(Exception):
     def __init__(self, state, status_code=None):
         super().__init__(state)

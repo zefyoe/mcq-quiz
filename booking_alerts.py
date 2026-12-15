@@ -7,12 +7,15 @@ from uuid import uuid4
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from gmail_reporting import GmailConnectionError, send_gmail_booking_alert
-from patient_confirmations import deliver_patient_confirmation
+from gmail_reporting import GmailConnectionError, GmailRejectedError, send_gmail_booking_alert, send_gmail_message
+from patient_confirmations import confirmation_sender, deliver_patient_confirmation
 from models import BookingAlert, BookingAlertSettings, GmailConnection, User, db
 from report_mail import ReportMailError
 
 _wakeup = Event()
+# Booking subscriptions are UUIDs. Patient cancellations go to the practice
+# mailbox independently of the optional alerts for new online appointments.
+CANCELLATIONS = "wirc-patient-cancellation"
 
 
 def alert_settings():
@@ -55,6 +58,50 @@ def queue_booking_alert(starts_at):
 
 def wake_booking_alert_worker():
     _wakeup.set()
+
+
+def queue_cancellation_alert(job_id, starts_at):
+    db.session.add(BookingAlert(id=job_id, subscription=CANCELLATIONS, starts_at=starts_at))
+
+
+def deliver_cancellation_alert(*, secret, can_use_account):
+    now = datetime.utcnow()
+    ready = (
+        BookingAlert.subscription == CANCELLATIONS,
+        (BookingAlert.status == "pending") |
+        ((BookingAlert.status == "retry") & (BookingAlert.attempted_at <= now - timedelta(minutes=5))),
+    )
+    alert = db.session.execute(select(BookingAlert.id, BookingAlert.starts_at).where(*ready)
+        .order_by(BookingAlert.created_at, BookingAlert.id).limit(1)).first()
+    if not alert:
+        db.session.commit()
+        return False
+    connection = confirmation_sender(can_use_account)
+    mailbox = None
+    if connection:
+        mailbox = SimpleNamespace(email=connection.email, encrypted_refresh_token=connection.encrypted_refresh_token)
+    claimed = db.session.execute(update(BookingAlert).where(BookingAlert.id == alert.id, *ready)
+        .values(status="sending" if mailbox else "retry", attempted_at=now)).rowcount
+    db.session.commit()
+    db.session.remove()
+    if not claimed or not mailbox:
+        return bool(claimed)
+
+    try:
+        send_gmail_message(connection=mailbox, secret=secret, recipient=mailbox.email,
+            message_key="wirc-cancellation-" + alert.id, subject="WIRC · Rendez-vous annulé",
+            body=(f"Le patient a annulé le rendez-vous du {alert.starts_at:%d/%m/%Y à %H:%M} "
+                  f"(heure de Bruxelles).\n\nVoir la journée dans l’agenda interne\n"
+                  f"https://wirc.be/admin/appointments?date={alert.starts_at:%Y-%m-%d}\n"))
+        status = "sent"
+    except (GmailConnectionError, GmailRejectedError):
+        status = "retry"
+    except ReportMailError:
+        status = "unconfirmed"
+    db.session.execute(update(BookingAlert).where(BookingAlert.id == alert.id,
+        BookingAlert.status == "sending").values(status=status))
+    db.session.commit()
+    return True
 
 
 def deliver_booking_alert(*, secret, can_use_account):
@@ -120,10 +167,11 @@ def start_booking_alert_worker(app, can_use_account, local_now):
             try:
                 with app.app_context():
                     while True:
+                        cancellation = deliver_cancellation_alert(secret=app.secret_key, can_use_account=can_use_account)
                         patient = deliver_patient_confirmation(secret=app.secret_key, can_use_account=can_use_account,
                                                                local_now=local_now)
                         practitioner = deliver_booking_alert(secret=app.secret_key, can_use_account=can_use_account)
-                        if not (patient or practitioner):
+                        if not (cancellation or patient or practitioner):
                             break
             except SQLAlchemyError:
                 app.logger.warning("Booking alert storage unavailable; will check again.")

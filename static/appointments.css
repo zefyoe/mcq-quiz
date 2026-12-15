@@ -832,3 +832,38 @@
   .appointment-calendar-scroll { max-height: 640px; }
   .appointment-upload-options { grid-template-columns: 1fr; }
 }
+
+/* Move within the visible grid or choose another week without leaving it. */
+.appointment-move-tools { display:flex; gap:5px; width:100%; }
+.appointment-move-tools .appointment-move-handle { flex:1; min-height:36px; }
+.appointment-move-tools [data-other-date] { cursor:pointer; touch-action:manipulation; }
+.move-date-drop, .move-date-drop + .appointment-trash-drop {
+  width:min(172px,44vw); min-height:88px; transform:none; left:auto; right:4vw;
+}
+.appointment-trash-drop.move-date-drop { left:4vw; right:auto; background:#edf8f1; color:#145d4e; border-color:#42977d; }
+.appointment-trash-drop.move-date-drop.is-target { color:white; background:#145d4e; border-color:#145d4e; box-shadow:0 0 0 6px #bde4ce88; }
+.move-date-picker {
+  width:min(480px,calc(100vw - 32px)); max-height:85dvh; overflow:auto;
+  padding:clamp(16px,4vw,28px); box-sizing:border-box; color:#213f37;
+  border:none; border-radius:20px; box-shadow:0 22px 80px #143c372b;
+}
+.move-date-picker::backdrop { background:#122f2d66; }
+.move-date-picker header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.move-date-picker h2 { margin:0; font-size:1.25rem; letter-spacing:-.03em; }
+.move-date-picker p { margin:12px 0 20px; font-size:.9rem; color:#476459; overflow-wrap:anywhere; }
+.move-date-picker label { display:block; font-size:.82rem; font-weight:650; margin-bottom:6px; }
+.move-date-controls, #move-date-times { display:grid; gap:8px; }
+.move-date-controls { grid-template-columns:auto minmax(0,1fr) auto; }
+#move-date-times { grid-template-columns:repeat(auto-fit,minmax(68px,1fr)); }
+.move-date-picker button, .move-date-picker input {
+  min-height:44px; margin:0; padding:6px 10px; min-width:0; box-sizing:border-box;
+  background:white; border:1px solid #cfe0d8; color:#105f4e; font:inherit; font-size:1rem;
+  font-weight:600; border-radius:10px; cursor:pointer;
+}
+.move-date-picker input { width:100%; text-align:center; }
+.move-date-picker header button { flex:none; width:44px; font-size:1.35rem; border:none; }
+.move-date-picker header button, .move-date-controls button { background:#ecf5f0; }
+.move-date-picker button:disabled { opacity:.4; cursor:default; }
+.move-date-picker button:enabled:is(:hover,:focus-visible) { background:#105f4e; color:white; }
+#move-mail-option { display:flex; align-items:center; gap:10px; padding:12px; background:#edf6f1; color:#21594a; font-size:.9rem; line-height:1.45; cursor:pointer; border-radius:10px; }
+#move-mail-option input { width:20px; height:20px; margin:0; flex-shrink:0; accent-color:#105f4e; }

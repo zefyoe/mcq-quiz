@@ -114,7 +114,7 @@
           {% if agenda_only %}
           <section class="public-booking-mode booking-alerts" id="booking-alerts" aria-labelledby="booking-alert-label">
             <div>
-              <strong id="booking-alert-label">Notifications Gmail</strong>
+              <strong id="booking-alert-label">Notifications Gmail · Nouveaux rendez-vous</strong>
               <span id="booking-alert-status" class="agenda-setting-status">
                 {{ booking_alert_email or ('Désactivées · ' ~ gmail_sender if gmail_sender else 'Nouveaux rendez-vous en ligne') }}
               </span>
@@ -146,6 +146,10 @@
             <div><strong>Confirmations patients</strong><span class="agenda-setting-status">{{ confirmation_sender or 'Connectez le compte Gmail du cabinet pour envoyer les confirmations.' }}</span>
               {% if confirmation_retries %}<span class="agenda-setting-status">{{ confirmation_retries }} en attente · nouvelle tentative automatique</span>{% endif %}
               {% if confirmation_issues %}<span class="agenda-setting-status">{{ confirmation_issues }} envoi(s) à vérifier dans Gmail</span>{% endif %}
+              <strong>Annulations par les patients</strong>
+              <span class="agenda-setting-status">{{ 'Alerte automatique · ' ~ confirmation_sender if confirmation_sender else 'Gmail à connecter' }}</span>
+              {% if cancellation_retries %}<span class="agenda-setting-status">{{ cancellation_retries }} en attente · nouvelle tentative automatique</span>{% endif %}
+              {% if cancellation_issues %}<span class="agenda-setting-status">{{ cancellation_issues }} envoi(s) à vérifier dans Gmail</span>{% endif %}
             </div>
           </section>
           <section class="public-booking-mode booking-alerts" id="google-calendar" aria-labelledby="google-calendar-label">
