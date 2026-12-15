@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 64 64">
+  <title>WIRC</title>
+  <rect width="64" height="64" rx="15" fill="#115e52"/>
+  <path d="M10 15h8l6 24 5-20h7l5 20 6-24h8L45 49h-8l-5-18-5 18h-8Z" fill="#fff"/>
+  <circle cx="53" cy="48" r="4" fill="#c6ef98"/>
+</svg>

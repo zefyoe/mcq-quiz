@@ -1,0 +1,54 @@
+{% from '_agenda_icons.html' import icon %}
+<!doctype html>
+<html lang="fr-BE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {% include '_wirc_search.html' %}
+  {% include '_favicon.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='agenda_app.css', v=agenda_app_asset_version) }}">
+</head>
+<body class="agenda-app-page public-agenda-page">
+{% set internal_agenda = false %}{% set exam_guide = true %}{% include '_agenda_app_chrome.html' %}
+<main class="appointment-shell agenda-app-main" id="agenda-main">
+  <div class="wirc-guide">
+    <a class="wirc-back" href="{{ url_for('public_agenda') }}">← Retour à l’agenda</a>
+    <h1>Échographies et Doppler à Woluwe-Saint-Étienne</h1>
+    <p>WIRC vous accueille au Centre Médical Azalys à Zaventem, près des Cliniques universitaires Saint-Luc. Les consultations ont lieu le jeudi matin de 8 h à 12 h, sur rendez-vous.</p>
+    <div class="wirc-guide-grid">
+      <section>
+        <h2>Quel examen réserver&nbsp;?</h2>
+        <p>Repérez le nom de l’examen sur votre ordonnance. Choisissez un horaire dans l’agenda, puis sélectionnez le même examen dans le formulaire.</p>
+        {% for group, entries in appointment_groups %}
+        <h3>{{ 'Échographies' if group == 'Échographie' else 'Écho-Doppler' }}</h3>
+        <ul>{% for code, label in entries %}<li>{{ label }}</li>{% endfor %}</ul>
+        {% endfor %}
+        <p>Si le libellé est différent ou si plusieurs examens sont prescrits, <a href="{{ appointment_phone_uri }}">appelez le cabinet</a> avant de réserver.</p>
+        <a class="wirc-book" href="{{ url_for('public_agenda') }}">{{ icon('calendar',18) }} Voir les disponibilités</a>
+      </section>
+      <div>
+        <section id="acces">
+          <h2>{{ icon('pin',20) }} Accès au cabinet</h2>
+          <address>{{ practice_address }}</address>
+          <p>Sur un GPS en néerlandais, recherchez Sint-Stevens-Woluwe. L’entrée du centre se trouve au n° 12, au premier étage.</p>
+          <p>Depuis la station Alma (métro 1), comptez environ dix minutes à pied.</p>
+          <a href="https://www.google.com/maps/dir/?api=1&amp;destination={{ practice_address|urlencode }}" rel="noopener noreferrer" target="_blank">Calculer mon itinéraire ↗</a>
+          <a class="wirc-call" href="{{ appointment_phone_uri }}">{{ icon('phone',17) }} {{ appointment_phone }}</a>
+        </section>
+        <section>
+          <h2>Votre rendez-vous</h2>
+          <details><summary>Dois-je joindre mon ordonnance&nbsp;?</summary>
+            <p>L’ajout d’un fichier est facultatif pour la réservation en ligne. Vous pouvez joindre un PDF ou une photo de 10 Mo maximum.</p>
+          </details>
+          <details><summary>Comment recevoir la confirmation&nbsp;?</summary>
+            <p>Indiquez votre e-mail lors de la réservation pour recevoir la date, l’heure et l’adresse du cabinet. Vous pouvez aussi imprimer la confirmation dès la réservation.</p>
+          </details>
+          <details><summary>Comment annuler ou déplacer la visite&nbsp;?</summary>
+            <p>Avant le rendez-vous, ouvrez le lien personnel reçu par e-mail et confirmez l’annulation. Pour changer de date ou si vous n’avez pas reçu d’e-mail, appelez le {{ appointment_phone }}.</p>
+          </details>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+</body></html>

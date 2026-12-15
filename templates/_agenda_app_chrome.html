@@ -31,7 +31,7 @@
 {% else %}
 <aside class="agenda-rail" aria-label="Navigation des rendez-vous">
   <span class="agenda-rail-brand" aria-label="{{ practice_short_name }}">{{ practice_short_name[:1] }}<span></span></span>
-  <nav aria-label="Votre rendez-vous"><a class="agenda-rail-item is-active" href="#appointment-calendar" aria-current="page">{{ icon('calendar') }}<span>Agenda</span></a></nav>
+  <nav aria-label="Votre rendez-vous"><a class="agenda-rail-item{% if not exam_guide %} is-active{% endif %}" {% if exam_guide %}href="{{ url_for('public_agenda') }}"{% else %}href="#appointment-calendar" aria-current="page"{% endif %}>{{ icon('calendar') }}<span>Agenda</span></a></nav>
   <div class="agenda-rail-bottom"><span class="agenda-rail-secure" title="Informations des patients confidentielles">{{ icon('shield',18) }}<span>Privé</span></span></div>
 </aside>
 {% endif %}

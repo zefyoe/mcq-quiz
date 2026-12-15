@@ -1,4 +1,8 @@
+{% if agenda_only %}
+<link rel="icon" href="{{ url_for('static', filename='branding/wirc.svg') }}" type="image/svg+xml" sizes="any">
+{% else %}
 <link rel="icon" href="{{ url_for('static', filename='branding/rady-logo-icon.png', v='4') }}" type="image/png" sizes="64x64">
 <link rel="icon" href="{{ url_for('static', filename='branding/rady-logo-icon.svg', v='4') }}" type="image/svg+xml" sizes="any">
 <link rel="shortcut icon" href="{{ url_for('static', filename='branding/rady-logo-icon.png', v='4') }}" type="image/png">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='branding/rady-apple-touch-icon.png', v='4') }}" sizes="180x180">
+{% endif %}

@@ -69,6 +69,7 @@ from wirc_google_calendar import (
     CALENDAR_SCOPE, CALENDAR_SCOPES, CalendarError, calendar_connection,
     start_calendar_worker, store_calendar_consent, wake_calendar_worker,
 )
+from wirc_search import register_wirc_search, search_metadata
 from models import (
     AppointmentBookingSettings, AppointmentMoveReceipt, AppointmentTrash,
     BookingAlert, BookingAlertSettings, PatientConfirmation, GoogleCalendarConnection, GoogleCalendarEvent,
@@ -430,7 +431,7 @@ def route_core_domain():
                 practice_short_name=PRACTICE_SHORT_NAME, closure_message=PUBLIC_CLOSURE_MESSAGE)
         return jsonify(ok=False,error=PUBLIC_CLOSURE_MESSAGE),423
     if AGENDA_ONLY:
-        allowed=(request.path in {"/", "/login", "/logout", "/health", "/admin"}
+        allowed=(request.path in {"/", "/login", "/logout", "/health", "/admin", "/robots.txt", "/sitemap.xml", "/echographies"}
             or request.path.startswith(("/static/", "/agenda", "/admin/appointments", "/auth/google/")))
         if not allowed:
             abort(404)
@@ -440,11 +441,15 @@ def route_core_domain():
             support_email=MAINTENANCE_SUPPORT_EMAIL,
             maintenance_until=MAINTENANCE_UNTIL,
         ), 503
+    if AGENDA_ONLY and request.endpoint in {"wirc_robots", "wirc_sitemap"}:
+        return None
     ensure_auth_schema_ready()
     if reception.secretary():
         ensure_appointment_schema()
         return reception.guard_session()
     if AGENDA_ONLY and request.path in {"/", "/admin"}:
+        if request.path == "/" and not current_user.is_authenticated and app.config["APPOINTMENT_BOOKING_ENABLED"]:
+            return redirect(url_for("public_agenda"), code=301)
         return redirect(url_for("admin_appointments" if current_user.is_authenticated and user_has_admin_access(current_user) else "public_agenda"))
     if current_user.is_authenticated:
         sync_user_admin_flag(current_user)
@@ -3725,6 +3730,8 @@ PUBLIC_APPOINTMENT_LABELS = {
     code: label for _, entries in PUBLIC_APPOINTMENT_GROUPS for code, label in entries
 }
 APPOINTMENT_PRACTICE_ADDRESS = practice_address()
+if AGENDA_ONLY:
+    register_wirc_search(app, PUBLIC_APPOINTMENT_GROUPS)
 
 
 def get_localized_inami_appointment_groups(language: str) -> tuple:
@@ -4132,6 +4139,7 @@ def public_agenda():
     if request.args.get("fragment") == "1":
         return render_template("_public_week.html", **calendar)
     return render_template("public_agenda.html", **calendar,
+        seo=search_metadata("public_agenda", PUBLIC_APPOINTMENT_GROUPS) if AGENDA_ONLY else None,
         agenda_asset_version=max(os.stat(os.path.join(app.static_folder, name)).st_mtime_ns
                                  for name in ("public_agenda.css", "public_booking.js")),
         appointment_groups=PUBLIC_APPOINTMENT_GROUPS,

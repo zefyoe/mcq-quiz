@@ -1,5 +1,7 @@
 """Closure and clean WIRC deployment checks, using temporary databases only."""
 import io
+import json
+import xml.etree.ElementTree as ET
 import os
 import subprocess
 import sys
@@ -93,7 +95,30 @@ try:
             assert not appointment_slot_is_open(thursday.replace(hour=12))
             assert not appointment_slot_is_open(day)
             assert not appointment_slot_is_open(day+timedelta(days=4))
+        assert public.get("/echographies",base_url=base).status_code==404
+        assert "<loc>" not in public.get("/sitemap.xml",base_url=base).text
         app.config["APPOINTMENT_BOOKING_ENABLED"]=True
+        assert public.get("/",base_url=base).status_code==301
+        robots=public.get("/robots.txt",base_url=base)
+        assert robots.mimetype=="text/plain" and "Sitemap: https://wirc.be/sitemap.xml" in robots.text
+        sitemap=public.get("/sitemap.xml",base_url=base)
+        assert sitemap.mimetype=="application/xml"
+        locations=[item.text for item in ET.fromstring(sitemap.data).findall("./{*}url/{*}loc")]
+        assert locations==["https://wirc.be/agenda","https://wirc.be/echographies"]
+        for path in ("/login","/admin/appointments","/agenda/annuler","/agenda?success=1","/agenda?fragment=1"):
+            assert "noindex" in public.get(path,base_url=base).headers["X-Robots-Tag"]
+        for path in ("/agenda?date=2027-01-07","/echographies"):
+            result=public.get(path,base_url=base)
+            assert result.status_code==200 and "X-Robots-Tag" not in result.headers
+            canonical="https://wirc.be"+path.split("?")[0]
+            assert f'<link rel="canonical" href="{canonical}">' in result.text
+            graph=json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>',result.text)[1])["@graph"]
+            clinic=next(node for node in graph if node["@type"]=="MedicalClinic")
+            assert clinic["telephone"]==booking_phone[4:] and graph[-1]["url"]==canonical
+            if path=="/echographies":
+                assert len(clinic["availableService"])==11 and 'href="/agenda"' in result.text
+            else:
+                assert 'href="/echographies"' in result.text and 'rel="nofollow" href="/agenda?date=' in result.text
         # WIRC starts on 3 December. Neither crafted requests nor an explicit
         # older-week URL may book the earlier Thursday, even with an override.
         from datetime import datetime

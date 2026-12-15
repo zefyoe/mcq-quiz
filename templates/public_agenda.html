@@ -3,9 +3,7 @@
 <html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {% if agenda_only %}
-<title>Échographie à Woluwe-Saint-Étienne | WIRC</title>
-<meta name="description" content="Prenez rendez-vous pour une échographie au {{ practice_address }}. Consultez les horaires et l’itinéraire ou appelez le {{ appointment_phone }}.">
-<link rel="canonical" href="https://wirc.be/agenda">
+{% include '_wirc_search.html' %}
 {% else %}<title>Agenda — {{ practice_name }}</title>{% endif %}{% include '_favicon.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='admin_new_question.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='appointments.css', v=agenda_asset_version) }}">
@@ -15,7 +13,7 @@
 {% set internal_agenda = false %}{% include '_agenda_app_chrome.html' %}
 <main class="appointment-shell agenda-app-main" id="agenda-main">
 <div class="booking-workspace">
-  <h1>Prendre rendez-vous pour une échographie</h1>
+  <h1>{% if agenda_only %}Échographie et Doppler à Woluwe-Saint-Étienne{% else %}Prendre rendez-vous pour une échographie{% endif %}</h1>
   {% if success %}<p class="appointment-alert appointment-alert-success" role="status">Le rendez-vous est confirmé.</p>{% endif %}
   <aside class="booking-location" id="practice-details" aria-label="Votre lieu de rendez-vous">
     {{ icon('pin',22) }}
@@ -27,9 +25,20 @@
     </div>
   </aside>
   <section id="appointment-calendar" class="booking-calendar" aria-label="Agenda hebdomadaire">
+    {% if agenda_only %}<h2 class="booking-prompt">Prendre rendez-vous</h2>{% endif %}
     {% include '_public_week.html' %}
     <div id="calendar-status" role="status"></div>
   </section>
+  {% if agenda_only %}
+  <section class="wirc-info" aria-labelledby="wirc-info-heading">
+    <div>
+      <h2 id="wirc-info-heading">Cabinet de radiologie WIRC à Zaventem</h2>
+      <p>Le radiologue vous reçoit au Centre Médical Azalys le jeudi de 8 h à 12 h, sur rendez-vous.</p>
+      <p>Échographie abdominale, rénale, articulaire ou Doppler des carotides et des membres.</p>
+    </div>
+    <a href="{{ url_for('public_exams') }}">Examens et accès au cabinet <span aria-hidden="true">→</span></a>
+  </section>
+  {% endif %}
 </div></main>
 <div class="appointment-modal" id="booking-modal" hidden><div class="appointment-modal-backdrop"></div><section class="appointment-modal-card" role="dialog" aria-modal="true" aria-labelledby="booking-title"><button type="button" class="appointment-modal-close" id="close" aria-label="Fermer">×</button><p class="appointment-eyebrow">VOTRE RENDEZ-VOUS</p><h2 id="booking-title">Vos informations</h2><p id="selected-slot" class="appointment-selected-slot"></p><p id="booking-error" role="alert"></p>
 <section id="alternatives" hidden aria-label="Autres disponibilités"></section>
