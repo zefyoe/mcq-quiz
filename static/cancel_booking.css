@@ -1,0 +1,17 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f3f6f5; color:#203e38; font:16px/1.5 system-ui,sans-serif }
+main { width:min(460px,92vw); margin:9vh auto; background:white; border:1px solid #dfe9e5; border-radius:22px; box-shadow:0 12px 40px #193c3510 }
+header,footer { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#506b62; font-size:14px; padding:20px 6% }
+header { border-bottom:1px solid #e6edeb }
+strong { font-size:23px; letter-spacing:-1px; color:#185849 }
+section { padding:24px 6% }
+h1 { margin:0; line-height:1.2; font-size:clamp(22px,6vw,27px); letter-spacing:-.7px }
+#status { font-weight:600; margin-bottom:0 }
+form p { color:#52645f; margin:6px 0 24px }
+button,#book { width:100%; min-height:48px; padding:12px; cursor:pointer; font:inherit; font-weight:600; border:1px solid transparent; border-radius:12px; background:#176b60; color:white; text-align:center }
+button[type=submit] { background:#983b34 }
+#keep { background:white; border-color:#cddfd8; color:#17584c; margin-top:10px }
+button:disabled { opacity:.6; cursor:wait }
+footer { justify-content:space-between; border-top:1px solid #e6edeb }
+a { color:#176b60; font-weight:650 }
+#book:not([hidden]) { display:block; margin-top:22px; text-decoration:none }

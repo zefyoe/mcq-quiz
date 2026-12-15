@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from gmail_reporting import GmailConnectionError, GmailRejectedError, send_patient_confirmation
 from models import Appointment, BookingAlertSettings, GmailConnection, PatientConfirmation, User, db
 from report_mail import ReportMailError
+from patient_cancellations import cancellation_link
 
 
 def queue_patient_confirmation(appointment):
@@ -73,7 +74,8 @@ def deliver_patient_confirmation(*, secret, can_use_account, local_now):
 
     try:
         send_patient_confirmation(connection=mailbox, secret=secret, recipient=booking.patient_email,
-                                  starts_at=booking.starts_at, confirmation_id=job_id)
+                                  starts_at=booking.starts_at, confirmation_id=job_id,
+                                  cancel_url=cancellation_link(secret, job_id, booking.starts_at, booking.patient_email))
         status = "sent"
     except (GmailConnectionError, GmailRejectedError):
         status = "retry"

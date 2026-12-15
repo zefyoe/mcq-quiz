@@ -118,7 +118,7 @@
       $('appointment-trash-status').textContent=result.items.length?result.items.length+' rendez-vous dans la corbeille.':'La corbeille est vide.';
       result.items.forEach(item=>{
         const row=document.createElement('div'), info=document.createElement('div'), name=document.createElement('strong'), date=document.createElement('small'), button=document.createElement('button');
-        row.className='appointment-trash-row';name.textContent=item.patient_name;date.textContent=stampLabel(item.starts_at);
+        row.className='appointment-trash-row';name.textContent=item.patient_name;date.textContent=stampLabel(item.starts_at)+(item.patient_cancelled?' · Annulé par le patient':'');
         info.append(name,date);button.type='button';button.textContent='Rétablir';button.dataset.restoreTrash=item.token;
         row.append(info,button);$('appointment-trash-items').append(row);
       });

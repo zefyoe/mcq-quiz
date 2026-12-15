@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Annuler mon rendez-vous · WIRC</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='cancel_booking.css') }}">
+  <script defer src="{{ url_for('static', filename='cancel_booking.js') }}"></script>
+</head>
+<body>
+  <main>
+    <header><strong>WIRC</strong> Woluwe Imaging Radiology</header>
+    <section>
+      <h1 id="title">Annuler mon rendez-vous</h1>
+      <p role="status" id="status">Vérification du rendez-vous…</p>
+      <noscript>Activez JavaScript ou appelez le cabinet pour annuler.</noscript>
+      <form method="post" id="cancel" hidden>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p>{{ practice_address }}</p>
+        <button type="submit">Confirmer l’annulation</button>
+        <button type="button" id="keep">Garder mon rendez-vous</button>
+      </form>
+      <a id="book" href="{{ url_for('public_agenda') }}" hidden>Prendre un autre rendez-vous</a>
+    </section>
+    <footer>Contacter le cabinet <a href="{{ appointment_phone_uri }}">{{ appointment_phone }}</a></footer>
+  </main>
+</body>
+</html>

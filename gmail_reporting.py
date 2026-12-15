@@ -118,13 +118,16 @@ def send_gmail_booking_alert(*, connection, secret, starts_at, alert_id):
              "Ouvrir l’agenda interne : https://wirc.be/admin/appointments\n",
     )
 
-def send_patient_confirmation(*, connection, secret, recipient, starts_at, confirmation_id):
+def send_patient_confirmation(*, connection, secret, recipient, starts_at, confirmation_id, cancel_url):
     return send_gmail_message(
         connection=connection, secret=secret, recipient=recipient,
         message_key="wirc-confirmation-" + confirmation_id,
         subject="Confirmation de votre rendez-vous · WIRC",
         body=(f"Bonjour,\n\nVotre rendez-vous est confirmé pour le {starts_at:%d/%m/%Y} "
               f"à {starts_at:%H:%M} (heure de Bruxelles).\n\n"
-              f"Lieu : {practice_address()}\n\nPour modifier ou annuler votre rendez-vous, "
+              f"Lieu : {practice_address()}\n\n"
+              f"Pour annuler votre rendez-vous, ouvrez ce lien personnel et confirmez l’annulation "
+              f"avant l’heure prévue.\n{cancel_url}\n\n"
+              f"Pour modifier votre rendez-vous, "
               f"appelez le {APPOINTMENT_PHONE}.\n\n{PRACTICE_NAME}"),
     )

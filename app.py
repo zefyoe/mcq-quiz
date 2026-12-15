@@ -60,6 +60,7 @@ import reception
 from models import ReceptionGrant, BillingEvent, InvoiceDocumentArchive
 from internal_invoices import register_internal_invoices
 from patient_confirmations import queue_patient_confirmation, confirmation_sender
+from patient_cancellations import register_patient_cancellations
 from booking_alerts import (
     alert_settings, alert_status, queue_booking_alert, set_alert_mailbox,
     start_booking_alert_worker, wake_booking_alert_worker,
@@ -5877,6 +5878,10 @@ def billing_gmail():
     if owner and user_has_admin_access(owner) and connection and connection.email.lower()==owner.email.lower():
         return connection
 
+
+if AGENDA_ONLY:
+    register_patient_cancellations(app, ensure_schema=ensure_appointment_schema, csrf_token=agenda_token,
+                                   now=lambda: agenda_now(), record_key=appointment_report_key)
 
 reception.register_access(app,admin_required,agenda_token,ensure_appointment_schema)
 register_internal_invoices(app,exam_labels=PUBLIC_APPOINTMENT_LABELS,slots=bookable_appointment_slots,admin_required=desk_required,ensure_schema=ensure_appointment_schema,

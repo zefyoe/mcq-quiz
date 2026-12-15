@@ -143,16 +143,57 @@ with tempfile.TemporaryDirectory(prefix="wirc-booking-alerts-") as directory:
             assert transport.call_count == 5
             times = set()
             ids = set()
+            links = {}
             for call in transport.call_args_list:
                 message = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(call.kwargs["json"]["raw"]))
                 body = message.get_body().get_content()
                 times.add(re.search(r"03/12/2026 à (08:\d\d)", body)[1])
                 ids.add(message["Message-ID"])
+                time = re.search(r"03/12/2026 à (08:\d\d)", body)[1]
+                links[time] = re.search(r"https://wirc.be/agenda/annuler#(\S+)", body)[1]
                 assert message["To"] == ("desk@example.invalid" if "08:50" in body else "patient@example.invalid")
                 assert message["From"] == "y@bymed.be" and not message["Cc"] and not message["Bcc"]
                 assert all(x in body for x in ("WIRC", "Adresse fictive", "0469 15 56 53"))
                 assert all(x not in body for x in ("Fictif", "459712", "/admin"))
             assert times == {"08:00", "08:10", "08:20", "08:30", "08:50"} and len(ids) == 5
+
+        # Follow the link on a different device. Opening the link must be read-only.
+        patient = app.test_client()
+        path = "/agenda/annuler"
+        landing = patient.get(path, base_url=base)
+        assert landing.status_code == 200 and landing.headers['Cache-Control']=='private, no-store'
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', landing.text)[1]
+        def cancel(token, action="confirm", csrf_value=csrf):
+            return patient.post(path, base_url=base, data={
+                "token":token, "action":action, "csrf_token":csrf_value})
+        assert len(set(links.values())) == 5
+        link = links["08:10"]
+        assert cancel(link, "preview").json == {"moment":"03/12/2026 à 08:10"}
+        assert cancel(link, csrf_value="wrong").status_code == 400
+        assert cancel(link[:-1] + ("A" if link[-1]!="A" else "B")).status_code == 409
+        with patch("app.agenda_now", return_value=datetime(2026,12,3,8,10)):
+            assert cancel(link).status_code == 409
+        with app.app_context():
+            assert Appointment.query.count()==6
+            moved = Appointment.query.filter_by(starts_at=datetime(2026,12,3,8,50)).one()
+            moved.starts_at=datetime(2026,12,3,10,40)
+            db.session.commit()
+        assert cancel(links["08:50"]).status_code==409
+        assert cancel(link).json == {"cancelled":True}
+        assert cancel(link).status_code == 409
+        trash = admin.get("/admin/appointments/trash",base_url=base).json["items"]
+        assert len(trash)==1 and trash[0]["patient_cancelled"]
+        assert book("2026-12-03T08:10", "").status_code==200
+        assert cancel(link).status_code==409
+        assert cancel(links["08:20"]).status_code==200
+        trash = admin.get("/admin/appointments/trash",base_url=base).json["items"]
+        restored = next(r for r in trash if r["starts_at"]=="2026-12-03T08:20")
+        assert admin.post("/admin/appointments/trash/"+restored["token"]+"/restore",base_url=base,
+                          data={"csrf_token":admin_csrf}).status_code==200
+        assert cancel(links["08:20"]).status_code==409
+        with app.app_context():
+            assert Appointment.query.count()==6
+            assert Appointment.query.filter_by(starts_at=datetime(2026,12,3,8,10)).one().patient_email==""
 
         assert book("2026-12-03T09:00").headers["X-WIRC-Confirmation"] == "queued"
         with app.app_context(), patch("patient_confirmations.send_patient_confirmation",

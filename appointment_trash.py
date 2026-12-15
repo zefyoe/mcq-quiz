@@ -16,6 +16,34 @@ import reception
 from models import db, Appointment, AppointmentHold, AppointmentReport, AppointmentPatientDetails, InternalRegisterExclusion, AppointmentTrash, PatientInvoice
 
 
+# User identifiers are positive. Reserve zero for a patient using their private link.
+PATIENT_CANCELLATION = 0
+
+
+def archive_booking(record, key, token, fingerprint, actor_id):
+    """Move a locked booking and its attached prescription into recoverable trash."""
+    snapshot = {}
+    for column in record.__table__.columns:
+        if column.name == "prescription_data":
+            continue
+        value = getattr(record, column.name)
+        snapshot[column.name] = value.isoformat() if isinstance(value, datetime) else value
+    appointment = isinstance(record, Appointment)
+    db.session.add(AppointmentTrash(
+        token=token, fingerprint=fingerprint, source_kind="appointment" if appointment else "reservation",
+        context_key=key, starts_at=record.starts_at, record_data=json.dumps(snapshot, ensure_ascii=False),
+        prescription_data=record.prescription_data, deleted_by=actor_id,
+    ))
+    if appointment:
+        source = Appointment.query.filter_by(id=record.id, starts_at=record.starts_at, created_at=record.created_at)
+    else:
+        source = AppointmentHold.query.filter_by(starts_at=record.starts_at, token=record.token)
+    if source.delete(synchronize_session=False) != 1:
+        return False
+    db.session.expunge(record)
+    return True
+
+
 def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token, now, claim_slot, record_key):
     def guard(write=False):
         denied=admin_required()
@@ -46,7 +74,7 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
                     name=draft.get("patient_name") if isinstance(draft,dict) else None
                 except (TypeError,ValueError):
                     name=None
-            items.append(dict(token=row.token,patient_name=name or "Réservation",starts_at=row.starts_at.isoformat(timespec="minutes")))
+            items.append(dict(token=row.token,patient_cancelled=row.deleted_by == PATIENT_CANCELLATION,patient_name=name or "Réservation",starts_at=row.starts_at.isoformat(timespec="minutes")))
         return jsonify(ok=True,items=items)
 
     @app.post("/admin/appointments/trash")
@@ -107,22 +135,8 @@ def register_appointment_trash(app, *, admin_required, ensure_schema, csrf_token
                     if not is_empty_legacy_claim(source_claim,record_key):
                         return fail("Une réservation distincte contient encore des données à cet horaire. Aucune information n’a été supprimée.")
                     db.session.delete(source_claim)
-            snapshot={}
-            for column in record.__table__.columns:
-                if column.name=="prescription_data":
-                    continue
-                value=getattr(record,column.name)
-                snapshot[column.name]=value.isoformat() if isinstance(value,datetime) else value
-            db.session.add(AppointmentTrash(token=token,fingerprint=fingerprint,source_kind="appointment" if aid else "reservation",
-                context_key=key,starts_at=expected,record_data=json.dumps(snapshot,ensure_ascii=False),
-                prescription_data=record.prescription_data,deleted_by=current_user.id))
-            if aid:
-                count=Appointment.query.filter_by(id=aid,starts_at=expected).delete(synchronize_session=False)
-            else:
-                count=AppointmentHold.query.filter_by(starts_at=expected,token=record.token).delete(synchronize_session=False)
-            if count!=1:
+            if not archive_booking(record, key, token, fingerprint, current_user.id):
                 return fail("Ce rendez-vous vient de changer. Actualisez l’agenda.")
-            db.session.expunge(record)
             db.session.commit()
             return jsonify(ok=True,trash_token=token,previous_start=expected.isoformat(timespec="minutes"))
         except SQLAlchemyError:
