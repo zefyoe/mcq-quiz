@@ -3,6 +3,9 @@
 <html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {% if agenda_only %}
+{% if request.host.split(':')[0] == 'wirc.be' %}
+<meta name="google-site-verification" content="ivfzy5ypsMLytjg7ODqPjv5y8Vlx-BxJKoldo7bDRZA">
+{% endif %}
 {% include '_wirc_search.html' %}
 {% else %}<title>Agenda — {{ practice_name }}</title>{% endif %}{% include '_favicon.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='admin_new_question.css') }}">
