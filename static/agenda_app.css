@@ -472,3 +472,85 @@
   .wirc-guide-grid { grid-template-columns:1fr; }
   .booking-calendar .booking-prompt { font-size:1rem; margin-bottom:10px; }
 }
+
+/* WIRC public booking and exam guide */
+.wirc-side { grid-column:2; order:2; display:grid; gap:14px; min-width:0; }
+.wirc-side .wirc-location, .wirc-exams-link {
+  padding:clamp(15px,1.5vw,22px); border:1px solid #d5e5dd; border-radius:20px; background:#e9f3ee;
+}
+.wirc-place, .wirc-exams-link, .wirc-find:not([hidden]) { display:flex; align-items:center; gap:10px; }
+.wirc-place { align-items:flex-start; }
+.wirc-place > span, .wirc-exams-link > span { display:flex; color:#166457; padding-top:2px; }
+.wirc-place address { font-size:14px; font-style:normal; color:#395950; line-height:1.55; margin:0; }
+.wirc-place strong { display:block; font-size:17px; color:#173c38; margin-bottom:3px; letter-spacing:-.02em; }
+.wirc-directions { margin:16px 0 8px; display:grid; gap:6px; grid-template-columns:repeat(2,1fr); }
+.wirc-location a, .wirc-exams-link { text-decoration:none; color:#105e52; font-weight:600; }
+.wirc-location a { display:flex; justify-content:center; align-items:center; gap:6px; min-height:44px; }
+.wirc-location .wirc-directions a { border:1px solid #c9ded4; background:white; border-radius:11px; font-size:13px; gap:3px; }
+.wirc-location .wirc-directions a:hover, .wirc-exams-link:hover { border-color:#64a692; background:#f6fcf9; }
+.wirc-location details, .wirc-location .wirc-phone { border-top:1px solid #ccdfd6; }
+.wirc-location summary { color:#23493f; font-size:14px; font-weight:600; padding:14px 0; cursor:pointer; }
+.wirc-location details p { font-size:14px; margin:0 0 12px; line-height:1.5; color:#38574e; }
+.wirc-location .wirc-phone { justify-content:flex-start; padding-top:8px; margin-bottom:-6px; font-size:17px; }
+.wirc-exams-link { background:white; font-size:15px; }
+.wirc-exams-link small { display:block; font-size:13px; font-weight:400; color:#526861; margin-top:4px; }
+.wirc-exams-link > svg { margin-left:auto; flex:none; }
+#public-week .wirc-first {
+  display:flex; width:100%; align-items:center; gap:13px; margin:0 0 18px; padding:16px 19px;
+  border:none; background:#125d53; color:white; border-radius:15px; text-align:left; line-height:1.4;
+}
+#public-week .wirc-first:hover { background:#0b4e45; }
+.wirc-first small { display:block; font-size:14px; color:#c9eee2; font-weight:500; }
+.wirc-first strong { font-size:clamp(16px,1.35vw,19px); letter-spacing:-.015em; }
+.wirc-first > span:last-child { display:flex; align-items:center; gap:8px; margin-left:auto; background:#d5f5e1; color:#12483e; padding:10px 14px; border-radius:12px; font-size:15px; }
+#appointment-calendar[aria-busy] { opacity:.65; cursor:progress; }
+.wirc-selected { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.wirc-selected #selected-slot { margin:0; }
+#change-time:not([hidden]), #keep-time:not([hidden]) {
+  color:#105e52; background:transparent; min-height:44px; font:inherit; font-size:14px;
+  font-weight:600; text-decoration:underline; text-underline-offset:4px; padding:0 4px; cursor:pointer; border:0;
+}
+.wirc-find { margin-top:16px; border-radius:12px; padding:0 14px; border:1px solid #c6d9d0; color:#38685c; background:#f7faf8; }
+.wirc-find:focus-within { outline:2px solid #157064; }
+.wirc-find input { padding:0; min-height:48px; border:none; background:none; outline:none; color:#173c38; font:inherit; font-size:16px; min-width:0; flex:1; }
+#exam-result:empty { display:none; }
+.wirc-guide-grid > * { min-width:0; }
+@media (min-width:901px) and (max-width:1100px) {
+  .wirc-side .wirc-directions svg { display:none; }
+}
+@media (max-width:900px) {
+  .wirc-side { grid-column:1; order:0; gap:8px; }
+  .wirc-side .wirc-location, .wirc-exams-link { padding:10px 14px; border-radius:15px; }
+  .wirc-side .wirc-phone, .wirc-exams-link small { display:none; }
+  .wirc-side .wirc-place strong { font-size:15px; margin:0; }
+  .wirc-side .wirc-place address { font-size:13px; }
+  .wirc-side .wirc-directions { margin:8px 0 0; }
+  .wirc-side details { border:none; margin-bottom:-10px; }
+  .wirc-side summary { padding:12px 0; }
+  .wirc-exams-link { font-size:14px; }
+}
+@media (max-width:600px) {
+  #public-week .wirc-first { gap:5px; padding:12px; margin-bottom:10px; border-radius:12px; }
+  .wirc-first > svg, .wirc-first > span:last-child > span { display:none; }
+  .wirc-first > span:last-child { padding:7px; border-radius:50%; }
+  .wirc-first small { font-size:13px; }
+  .wirc-first strong { font-size:15px; }
+}
+#booking-modal .wirc-selected:not(:has([hidden])) {
+  justify-content:space-between; margin:14px 0 18px; padding:4px 12px;
+  background:#edf6f1; border-radius:12px; gap:0 6px;
+}
+#booking-modal .wirc-selected #selected-slot { background:none; border:none; color:#17564a; font-size:14px; padding:6px 0; }
+#booking-modal #booking-error:empty { display:none; }
+#booking-modal #booking-error:not(:empty) { font-size:14px; line-height:1.45; color:#892d34; background:#fff1f0; border-radius:10px; padding:12px; }
+#booking-modal .appointment-booking-form label { color:#284b43; font-size:14px; }
+#booking-modal .appointment-booking-form small, #booking-modal .appointment-booking-form label > span { color:#536b63; font-size:12px; }
+#booking-modal .appointment-booking-form input, #booking-modal .appointment-booking-form select { min-width:0; font-size:16px; }
+#booking-modal .appointment-booking-form input[type=file] { font-size:14px; }
+#booking-modal .appointment-modal-close { color:#264f45; min-height:44px; min-width:44px; }
+@media (prefers-reduced-motion: reduce) {
+  .agenda-app-page #booking-modal .appointment-modal-card { animation:none; }
+}
+#booking-modal .wirc-selected #selected-slot { margin:0; }
+#booking-modal .wirc-selected #change-time { margin:0 0 0 auto; }
+#booking-modal #patient-name-help { margin-top:-10px; }

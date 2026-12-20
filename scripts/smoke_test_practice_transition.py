@@ -124,9 +124,29 @@ try:
         from datetime import datetime
         from unittest.mock import patch
         from models import AppointmentSlotOverride
+        with patch("wirc_search.practice_address",return_value="Centre Médical Azalys, Lenneke Marelaan 12, 1932 Woluwe-Saint-Étienne"):
+            for path in ("/agenda","/echographies"):
+                page=public.get(path,base_url=base).text
+                assert "destination=50.8560645,4.4494562" in page and "daddr=50.8560645,4.4494562" in page
+                assert "GeoCoordinates" in page and "hasMap" in page and "Accès et stationnement" in page
+            assert 'id="exam-search"' in page
         with patch('app.agenda_now',return_value=datetime(2026,11,14,9,0)):
-            assert '2026-12-03T08:00' in public.get('/agenda',base_url=base).text
+            first_page=public.get('/agenda',base_url=base).text
+            assert 'data-first-time="2026-12-03T08:00"' in first_page
+            assert 'id="change-time"' in first_page and "GeoCoordinates" not in first_page
             assert 'value="2026-12-03"' in admin.get('/admin/appointments',base_url=base).text
+            with app.app_context():
+                closures=[AppointmentSlotOverride(starts_at=datetime(2026,12,3,8)+timedelta(minutes=i*10),
+                                                  is_open=False) for i in range(24)]
+                db.session.add_all(closures);db.session.commit()
+                next_week=public.get('/agenda',base_url=base).text
+                assert 'data-first-time="2026-12-10T08:00"' in next_week and 'data-week="2026-12-07"' in next_week
+                special=AppointmentSlotOverride(starts_at=datetime(2026,12,5,11),is_open=True)
+                db.session.add(special);db.session.commit()
+                assert 'data-first-time="2026-12-05T11:00"' in public.get('/agenda?fragment=1',base_url=base).text
+                for override in closures+[special]:
+                    db.session.delete(override)
+                db.session.commit()
         early=datetime(2026,11,26,8,0)
         with app.app_context():
             db.session.add(AppointmentSlotOverride(starts_at=early,is_open=True));db.session.commit()

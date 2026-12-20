@@ -1,0 +1,20 @@
+{% from '_agenda_icons.html' import icon %}
+<section class="wirc-location" id="acces" aria-label="Votre lieu de rendez-vous">
+  {% set place = practice_address.split(',', 1) %}
+  <div class="wirc-place">
+    <span>{{ icon('pin',22) }}</span>
+    <address id="practice-details"><strong>{{ place[0] }}</strong>{% if place|length > 1 %}{{ place[1]|trim }}{% endif %}</address>
+  </div>
+  <div class="wirc-directions">
+    <a href="{{ seo.maps }}" target="_blank" rel="noopener noreferrer">Google Maps {{ icon('external',15) }}</a>
+    <a href="{{ seo.apple }}" target="_blank" rel="noopener noreferrer">Plans Apple {{ icon('external',15) }}</a>
+  </div>
+  {% if seo.azalys %}<details {% if exam_guide %}open{% endif %}>
+    <summary>Accès et stationnement</summary>
+    <p>Entrée au n° 12, cabinet au premier étage.</p>
+    <p>Sur un GPS en néerlandais, recherchez Sint-Stevens-Woluwe.</p>
+    <p>Métro 1, station Alma, à environ 10 min à pied. Bus 42, arrêt Lenneke Mare.</p>
+    <p>Zone bleue dans la rue. Pensez à votre disque de stationnement.</p>
+  </details>{% endif %}
+  <a class="wirc-phone" href="{{ appointment_phone_uri }}">{{ icon('phone',17) }} {{ appointment_phone }}</a>
+</section>

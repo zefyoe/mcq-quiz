@@ -3972,6 +3972,16 @@ def next_bookable_appointment_slot(day, availability_overrides=None):
     return slots[0] if slots else None
 
 
+def first_public_opening(first, until, release_in_pairs, overrides, occupancy):
+    """Use the same availability snapshot and release rules as the weekly display."""
+    for offset in range((until - first).days):
+        slots = bookable_appointment_slots(first + timedelta(days=offset), overrides,
+            release_in_pairs=release_in_pairs, occupancy=occupancy)
+        if slots:
+            return slots[0]
+    return None
+
+
 def parse_appointment_slot(raw_slot: str | None) -> datetime | None:
     try:
         starts_at = datetime.fromisoformat(raw_slot or "")
@@ -4105,17 +4115,28 @@ def private_agenda_cache(response):
 @app.get("/agenda")
 def public_agenda():
     ensure_appointment_schema()
+    release_in_pairs = public_booking_releases_in_pairs()
+    opening = None
     selected_date = request.args.get("date")
-    if AGENDA_ONLY and not selected_date:
-        selected_date = default_appointment_date()
+    if AGENDA_ONLY:
+        today = max(agenda_now().date(), BOOKING_START_DATE or date.min)
+        horizon_start = today - timedelta(days=today.weekday())
+        horizon_end = horizon_start + timedelta(weeks=13)
+        first = datetime.combine(horizon_start, time.min)
+        last = datetime.combine(horizon_end, time.min)
+        occupancy = public_occupancy(first, last)
+        overrides = appointment_availability_overrides(first, last)
+        opening = first_public_opening(today, horizon_end, release_in_pairs, overrides, occupancy)
+        if not selected_date:
+            selected_date = opening.date().isoformat() if opening else default_appointment_date()
     start = get_appointment_week_start(selected_date)
     end = start + timedelta(days=7)
-    first = datetime.combine(start, time.min)
-    last = datetime.combine(end, time.min)
-    occupancy = public_occupancy(first, last)
-    overrides = appointment_availability_overrides(first, last)
+    if not AGENDA_ONLY or start < horizon_start or end > horizon_end:
+        first = datetime.combine(start, time.min)
+        last = datetime.combine(end, time.min)
+        occupancy = public_occupancy(first, last)
+        overrides = appointment_availability_overrides(first, last)
     days, rows = build_appointment_slot_grid(start, [], "fr", overrides)
-    release_in_pairs = public_booking_releases_in_pairs()
     for index, day in enumerate(days):
         free = set(bookable_appointment_slots(day["date"], overrides,
             release_in_pairs=release_in_pairs, occupancy=occupancy))
@@ -4128,13 +4149,14 @@ def public_agenda():
                 day["slots"].append(slot)
 
     open_days = [day for day in days if day["slots"]]
-    preferred = request.args.get("date")
+    preferred = selected_date
     active = next((day for day in open_days if day["date"].isoformat() == preferred), None)
     if not active:
         active = next((day for day in open_days if day["free_count"]), next(iter(open_days), None))
     months = ("janvier", "février", "mars", "avril", "mai", "juin",
               "juillet", "août", "septembre", "octobre", "novembre", "décembre")
-    calendar = dict(consultation_days=days, active=active, months=months,
+    weekdays = ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
+    calendar = dict(consultation_days=days, active=active, months=months, opening=opening, weekdays=weekdays,
                     week_start=start, week_end=end, timedelta=timedelta)
     if request.args.get("fragment") == "1":
         return render_template("_public_week.html", **calendar)

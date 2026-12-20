@@ -1,4 +1,6 @@
 """Public WIRC discovery. No request URLs, patient data or live slots in metadata."""
+from urllib.parse import quote
+
 from flask import Response, abort, render_template, request, url_for
 
 from practice_settings import APPOINTMENT_PHONE, APPOINTMENT_PHONE_URI, practice_address
@@ -33,6 +35,12 @@ def search_metadata(endpoint, groups):
         "openingHoursSpecification": [{"@type": "OpeningHoursSpecification",
             "dayOfWeek": "https://schema.org/Thursday", "opens": "08:00", "closes": "12:00"}],
     }
+    destination = quote(location, safe="")
+    azalys = "lenneke marelaan 12" in [part.casefold() for part in parts]
+    if azalys:
+        clinic["geo"] = {"@type": "GeoCoordinates", "latitude": 50.8560645, "longitude": 4.4494562}
+        clinic["hasMap"] = "https://www.google.com/maps?cid=17934865716067217230"
+        destination = f'{clinic["geo"]["latitude"]},{clinic["geo"]["longitude"]}'
     if guide:
         clinic["availableService"] = [{"@type": "DiagnosticProcedure", "name": label}
                                       for _, entries in groups for _, label in entries]
@@ -41,6 +49,8 @@ def search_metadata(endpoint, groups):
     page = {"@type": "WebPage", "url": url, "name": title, "description": description,
             "inLanguage": "fr-BE", "isPartOf": {"@id": site["@id"]}, "about": {"@id": clinic["@id"]}}
     return dict(title=title, description=description, url=url,
+                azalys=azalys, maps="https://www.google.com/maps/dir/?api=1&destination=" + destination,
+                apple="https://maps.apple.com/?daddr=" + destination,
                 graph={"@context": "https://schema.org", "@graph": [site, clinic, page]})
 
 

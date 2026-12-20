@@ -1,6 +1,16 @@
 {% from '_agenda_icons.html' import icon %}
 {% set last = week_end - timedelta(days=1) %}
 <div id="public-week" data-week="{{ week_start }}" data-next="{{ week_end }}">
+  {% if agenda_only and opening %}
+  {% set opening_label = weekdays[opening.weekday()] ~ ' ' ~ opening.day ~ ' ' ~ months[opening.month-1] ~ ' ' ~ opening.year ~ ' à ' ~ opening.strftime('%H:%M') %}
+  <button type="button" class="wirc-first" data-first-time="{{ opening.isoformat(timespec='minutes') }}" data-label="{{ opening_label }}">
+    {{ icon('clock',24) }}
+    <span><small>Premier créneau disponible</small><strong>{{ opening_label }}</strong></span>
+    <span><span>Choisir</span>{{ icon('arrow',20) }}</span>
+  </button>
+  {% elif agenda_only %}
+  <p class="wirc-next-help">Pour connaître les prochaines disponibilités, <a href="{{ appointment_phone_uri }}">appelez le cabinet</a>.</p>
+  {% endif %}
   <div class="week-toolbar">
     <a {% if agenda_only %}rel="nofollow" {% endif %}href="{{ url_for('public_agenda', date=(week_start-timedelta(days=7)).isoformat()) }}" aria-label="Semaine précédente">‹</a>
     <label class="week-picker">

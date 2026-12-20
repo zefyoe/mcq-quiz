@@ -23,6 +23,9 @@ const selectedSlot = document.getElementById('selected-slot');
 const statusBox = document.getElementById('calendar-status');
 let alternativeRequest = 0;
 let refreshing = false;
+let weekRequest = 0;
+const changeTime = document.getElementById('change-time');
+const keepTime = document.getElementById('keep-time');
 
 function selectDay(week, date) {
   week.querySelectorAll('[data-day]').forEach(button => {
@@ -46,6 +49,32 @@ async function loadWeek(date) {
   return week;
 }
 
+async function navigateWeek(date, save = true) {
+  const request = ++weekRequest;
+  const current = calendar.querySelector('[data-week]');
+  calendar.setAttribute('aria-busy', 'true');
+  current.inert = true;
+  try {
+    const fresh = await loadWeek(date);
+    if (request !== weekRequest) return;
+    if (save) history.pushState(null, '', location.pathname + '?date=' + encodeURIComponent(date));
+    current.replaceWith(fresh);
+    fresh.querySelector('[aria-pressed=true], .week-toolbar a').focus({preventScroll:true});
+    statusBox.textContent = '';
+  } catch {
+    if (request === weekRequest) location.assign(location.pathname + '?date=' + encodeURIComponent(date));
+  } finally {
+    if (request === weekRequest) {
+      current.inert = false;
+      calendar.removeAttribute('aria-busy');
+    }
+  }
+}
+if (changeTime) window.addEventListener('popstate', () => {
+  if (!confirmationModal.hidden) return;
+  navigateWeek(new URL(location.href).searchParams.get('date') || '', false);
+});
+
 // Keep unchanged controls in place, including keyboard focus and the date picker.
 function updateWeek(current, fresh) {
   if (current.isEqualNode(fresh)) return;
@@ -61,12 +90,13 @@ function updateWeek(current, fresh) {
 }
 
 async function refreshAvailability() {
-  if (refreshing || !modal.hidden || !confirmationModal.hidden || document.hidden) return;
+  if (refreshing || calendar.hasAttribute('aria-busy') || !modal.hidden || !confirmationModal.hidden || document.hidden) return;
+  const request = weekRequest;
   refreshing = true;
   try {
     const week = calendar.querySelector('[data-week]');
     const fresh = await loadWeek(week.dataset.week);
-    if (!modal.hidden || !confirmationModal.hidden || week.querySelector('input') === document.activeElement) return;
+    if (request !== weekRequest || !modal.hidden || !confirmationModal.hidden || week.querySelector('input') === document.activeElement) return;
     const active = week.querySelector('[aria-pressed=true]')?.dataset.day;
     if (active && fresh.querySelector('[data-panel="' + active + '"]')) selectDay(fresh, active);
     const focused = document.activeElement;
@@ -74,26 +104,51 @@ async function refreshAvailability() {
     if (!focused.isConnected) calendar.querySelector('[aria-pressed=true], .week-toolbar a')?.focus({preventScroll:true});
     statusBox.textContent = '';
   } catch {
-    statusBox.textContent = 'Actualisation impossible. Les horaires seront vérifiés à la confirmation.';
+    if (request === weekRequest) statusBox.textContent = 'Actualisation impossible. Les horaires seront vérifiés à la confirmation.';
   } finally {
     refreshing = false;
   }
 }
 
+function showBookingForm() {
+  alternativeRequest++;
+  alternatives.replaceChildren();
+  alternatives.hidden = true;
+  if (keepTime) keepTime.hidden = true;
+  if (changeTime) changeTime.hidden = false;
+  selectedSlot.hidden = false;
+  document.getElementById('booking-title').textContent = 'Vos informations';
+  errorBox.textContent = '';
+  form.hidden = false;
+  modal.hidden = false;
+  document.body.classList.add('appointment-modal-open');
+  modal.querySelector('.appointment-modal-card').scrollTop = 0;
+  examSelect.focus({preventScroll:true});
+}
+changeTime?.addEventListener('click', () => {
+  if (bookingInProgress) return;
+  keepTime.hidden = false;
+  offerAlternatives(form.elements.slot_start.value.slice(0,10));
+});
+keepTime?.addEventListener('click', showBookingForm);
+
 async function offerAlternatives(date, findNext = false) {
   const request = ++alternativeRequest;
   form.hidden = true;
   selectedSlot.hidden = true;
+  if (changeTime) changeTime.hidden = true;
   document.getElementById('booking-title').textContent = 'Choisir un autre horaire';
   alternatives.hidden = false;
   alternatives.textContent = 'Recherche des disponibilités…';
-  errorBox.textContent = 'Cet horaire n’est plus disponible. Choisissez un autre créneau. Vos informations sont conservées.';
+  errorBox.textContent = keepTime && !keepTime.hidden ? '' :
+    'Cet horaire n’est plus disponible. Choisissez un autre créneau. Vos informations sont conservées.';
   modal.querySelector('.appointment-modal-card').scrollTop = 0;
   try {
     let week = await loadWeek(date);
     if (findNext && !week.querySelector('[data-slot]')) week = await loadWeek(week.dataset.next);
     if (request !== alternativeRequest) return;
     week.removeAttribute('id');
+    week.querySelector('.wirc-first, .wirc-next-help')?.remove();
     if (findNext) {
       const choices = Array.from(week.querySelectorAll('[data-slot]'));
       const first = choices.find(button => button.dataset.slot > form.elements.slot_start.value) || choices[0];
@@ -116,6 +171,7 @@ for (const area of [calendar, alternatives]) {
   area.addEventListener('change', event => {
     if (!event.target.matches('input[type=date]') || !event.target.value) return;
     if (area === alternatives) offerAlternatives(event.target.value);
+    else if (changeTime) navigateWeek(event.target.value);
     else location.assign(location.pathname + '?date=' + event.target.value);
   });
   area.addEventListener('click', event => {
@@ -123,27 +179,23 @@ for (const area of [calendar, alternatives]) {
     if (!target || target.disabled) return;
     if (target.type === 'date') {
       try { target.showPicker?.(); } catch {}
-    } else if (target.matches('a') && area === alternatives) {
+    } else if (target.matches('a[href*="?date="]') && (area === alternatives || changeTime)) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      offerAlternatives(new URL(target.href).searchParams.get('date'));
+      const date = new URL(target.href).searchParams.get('date');
+      if (area === alternatives) offerAlternatives(date);
+      else navigateWeek(date);
     } else if (target.dataset.day) {
       selectDay(target.closest('[data-week]'), target.dataset.day);
-    } else if (target.dataset.slot) {
+    } else if (target.dataset.slot || target.dataset.firstTime) {
       if (area === calendar) {
         form.reset();
         patientName.setCustomValidity('');
         lastSlotButton = target;
       }
-      form.elements.slot_start.value = target.dataset.slot;
+      form.elements.slot_start.value = target.dataset.slot || target.dataset.firstTime;
       selectedSlot.textContent = target.dataset.label;
-      selectedSlot.hidden = false;
-      document.getElementById('booking-title').textContent = 'Vos informations';
-      errorBox.textContent = '';
-      alternatives.hidden = true;
-      form.hidden = false;
-      modal.hidden = false;
-      document.body.classList.add('appointment-modal-open');
-      examSelect.focus();
+      showBookingForm();
     }
   });
 }
@@ -199,7 +251,7 @@ form.addEventListener('submit',async event=>{event.preventDefault();
  window.setTimeout(()=>{if(!confirmationModal.hidden)printConfirmationButton.disabled=false;},1200);
  document.getElementById('close-confirmation').focus();
  }
- catch(error){errorBox.textContent=error.message;bookingInProgress=false;submit.disabled=false;submit.textContent='Confirmer le rendez-vous';}
+ catch(error){errorBox.textContent=error.message;errorBox.focus();bookingInProgress=false;submit.disabled=false;submit.textContent='Confirmer le rendez-vous';}
 });
 printConfirmationButton.addEventListener('click',()=>{
  const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
