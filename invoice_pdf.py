@@ -46,13 +46,17 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
         p(issuer.get('legal_name',''),'label'),p(issuer.get('address',''),'small'),
         p('BCE : '+(issuer.get('enterprise_number') or 'À compléter')+'   |   INAMI : '+(issuer.get('doctor_inami') or 'À compléter'),'small'),
         Spacer(1,11*mm)]
-    recipient='\n'.join(v for v in (data.get('patient_name'),data.get('patient_street'),
-        ' '.join(v for v in (data.get('patient_postcode'),data.get('patient_city')) if v),data.get('patient_country','Belgique')) if v)
-    meta=f"Référence : {number}\nDate de facturation : {invoice_date.strftime('%d/%m/%Y')}\nÉchéance : {due.strftime('%d/%m/%Y')} (30 jours)"
+    city=' '.join(v for v in (data.get('patient_postcode'),data.get('patient_city')) if v)
+    country=data.get('patient_country','Belgique') if city or data.get('patient_street') else ''
+    recipient='\n'.join(v for v in (data.get('patient_name'),data.get('patient_street'),city,country) if v)
+    patient = int(data.get('patient_cents', 0))
+    meta=f"Référence : {number}\nDate de facturation : {invoice_date.strftime('%d/%m/%Y')}"
+    if patient:
+        meta += f"\nÉchéance : {due.strftime('%d/%m/%Y')} (30 jours)"
     if data.get('document_version', 1) > 1:
         meta += f"\nVersion rectifiée {data['document_version']} du {data['corrected_on']}"
     story.extend([row_table([[p(meta),p(recipient)]],[85*mm,85*mm]),Spacer(1,8*mm),
-        p('Madame, Monsieur,'),Spacer(1,3*mm),p('Voici le montant à régler pour votre examen radiologique.'),Spacer(1,5*mm)])
+        p('Madame, Monsieur,'),Spacer(1,3*mm),p('Voici le montant à régler pour votre examen radiologique.' if patient else 'Aucun paiement ne vous est demandé pour cet examen.'),Spacer(1,5*mm)])
     examination_date=data.get('examination_date','')
     try:
         from datetime import date
@@ -70,7 +74,6 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
         story.append(p('Médecin prescripteur : '+data['prescriber_name'],'small'))
     if data.get('mutuality'):
         story.append(p('Organisme assureur : '+data['mutuality'],'small'))
-    patient = int(data.get('patient_cents', 0))
     payment = [Spacer(1,12*mm), p('Paiement par virement bancaire','label'),
                p('IBAN : '+(issuer.get('iban') or 'À compléter')),
                p('Bénéficiaire : '+(issuer.get('account_holder') or 'À compléter')),
@@ -83,8 +86,10 @@ def create_invoice_pdf(*, data, issuer, number, invoice_date, draft=False):
             p('Scannez avec votre application bancaire ou saisissez les coordonnées ci-dessus.', 'small')]
         payment = [payment[0], row_table([[instructions, qr]], [124*mm,46*mm],
                    [('VALIGN',(0,0),(-1,-1),'MIDDLE')])]
+    if not patient:
+        payment = []
     payment.extend([Spacer(1,6*mm), row_table(
-        [[p('À PAYER','total'),p(euro(patient),'total_right')]], [125*mm,45*mm],
+        [[p('À PAYER' if patient else 'PART PATIENT','total'),p(euro(patient),'total_right')]], [125*mm,45*mm],
         [('LINEABOVE',(0,0),(-1,0),1,green),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef5ef')),
          ('LEFTPADDING',(0,0),(0,0),10),('TOPPADDING',(0,0),(-1,0),12),('BOTTOMPADDING',(0,0),(-1,0),12)])])
     story.append(KeepTogether(payment))

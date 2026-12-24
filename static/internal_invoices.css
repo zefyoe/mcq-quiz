@@ -281,3 +281,68 @@
 .invoice-settlement-actions .invoice-edit-amount { background:white; color:#32594d }
 .invoice-settlement-row .invoice-patient-card:is(:hover,:focus-visible) { background:#f2f7f4; color:#29473e }
 @media(max-width:850px) { .invoice-edit-amount { grid-column:1/-1 } }
+
+/* Patient share in the dossier and invoice editor. */
+#report-billing {
+  margin:16px 0 8px; padding:16px; border:1px solid #d6e5de;
+  border-radius:16px; background:#f4f9f6; color:#1e463c;
+}
+#report-billing h3 { margin:0 0 14px; font-size:17px; letter-spacing:-.02em; }
+#report-billing label { display:flex; gap:10px; align-items:center; justify-content:space-between; font-size:14px; font-weight:600; }
+#report-billing input {
+  box-sizing:border-box; width:150px; max-width:60%; min-width:0; padding:10px 12px; min-height:46px;
+  color:#154e42; font-size:18px; font-weight:600; font-variant-numeric:tabular-nums;
+  text-align:right; background:white; border:1px solid #b6d2c7; border-radius:11px;
+}
+#report-billing input::placeholder { font-size:14px; font-weight:400; }
+#report-billing input[readonly] { border-color:transparent; background:transparent; }
+.patient-amount-presets:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+#invoice-correction-form .patient-amount-presets { margin:0; }
+:is(#invoice-editor,#report-billing) .patient-amount-presets button[data-patient-amount] {
+  flex:1 1 auto; min-height:44px; margin:0; padding:9px 10px; border:1px solid #bfd8cd; border-radius:11px;
+  background:white; color:#165e50; font-size:14px; font-weight:600; cursor:pointer;
+}
+:is(#invoice-editor,#report-billing) .patient-amount-presets button[data-patient-amount]:is([aria-pressed=true],:hover) {
+  border-color:#227361; background:#d9efe6; color:#104c40;
+}
+#report-billing button[type=submit] {
+  display:flex; align-items:center; justify-content:center; gap:10px; min-height:46px; width:100%;
+  margin:12px 0 0; border-radius:11px; background:#15685b; color:white; border:none; font-size:15px;
+}
+#report-billing button[type=submit]:hover { background:#0c5045; }
+#report-billing-status { font-size:14px; line-height:1.45; }
+#report-billing-status:empty { display:none; }
+#invoice-editor .patient-amount-presets button[data-patient-amount][aria-pressed] { min-height:44px; font-size:13px; }
+#invoice-editor .patient-amount-presets button[data-patient-amount][aria-pressed=true],
+#report-billing .patient-amount-presets button[data-patient-amount][aria-pressed=true] { background:#d9efe6; border-color:#227361; color:#104c40; }
+
+/* One continuous WIRC invoice form, including inside the reception split view. */
+#invoice-fields:has(.invoice-identity) { display:grid; gap:14px; }
+#invoice-editor #invoice-fields .invoice-fields-grid { gap:10px 12px; }
+#invoice-editor #invoice-fields label { min-width:0; gap:4px; color:#44665b; }
+#invoice-editor #invoice-fields :is(input,textarea,select) { scroll-margin-block:150px 100px; }
+#invoice-editor #invoice-fields .invoice-identity,
+#invoice-editor #invoice-fields .invoice-identity + .invoice-amounts .invoice-fields-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+#invoice-editor .invoice-identity + .invoice-amounts {
+  padding:12px; background:#f3f8f6; border-color:#d6e5de; border-radius:14px;
+}
+#invoice-editor .invoice-identity + .invoice-amounts .invoice-balance {
+  display:flex; flex-wrap:wrap; gap:6px; margin:0;
+}
+#invoice-editor .invoice-identity + .invoice-amounts .invoice-balance p {
+  flex:1 1 190px; font-size:13px; padding:9px 10px;
+}
+#invoice-editor .invoice-identity + .invoice-amounts .invoice-balance strong { font-size:16px; }
+#invoice-editor .invoice-extra { border:0; padding:0; }
+#invoice-editor .invoice-extra summary { color:#3e6458; padding:8px 0; font-size:13px; }
+#invoice-editor .invoice-identity .invoice-wide { grid-column:1/-1; }
+#invoice-editor .invoice-identity select { text-overflow:ellipsis; }
+#report-form .report-fields-row label { min-width:0; }
+#report-form select[name=radiologist] { box-sizing:border-box; width:100%; min-width:0; text-overflow:ellipsis; }
+@media(max-width:390px), (min-width:760px) and (max-width:825px) {
+  #invoice-editor #invoice-fields .invoice-identity label:has(input[type=date]),
+  #invoice-editor #invoice-fields .invoice-identity label:has(select[name=insurance_status]) { grid-column:1/-1; }
+  #invoice-editor #invoice-fields .invoice-identity + .invoice-amounts .invoice-fields-grid { grid-template-columns:1fr; }
+}

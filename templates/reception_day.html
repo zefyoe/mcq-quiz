@@ -20,4 +20,10 @@
 </form></dialog>
 </main>
 {% include '_invoice_editor.html' %}
+{% if not secretary %}
+<datalist id="internal-billing-options">{% for item in billing_choices %}<option value="{{ item.code }}" label="{{ item.label }}">{% endfor %}</datalist>
+{% for filename in ['internal_billing.js', 'internal_agenda.js', 'internal_reporting.js'] %}
+<script src="{{ url_for('static', filename=filename, v=invoice_asset_version) }}"></script>
+{% endfor %}
+{% endif %}
 <script src="{{ url_for('static',filename='desk.js',v=invoice_asset_version) }}"></script></body></html>

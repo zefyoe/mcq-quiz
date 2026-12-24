@@ -1,5 +1,16 @@
+{% from '_patient_amount.html' import amount_presets %}
 <dialog id="invoice-editor" class="invoice-dialog" aria-labelledby="invoice-title">
-  <header class="invoice-dialog-header"><div><p class="appointment-eyebrow">FACTURE PATIENT</p><h2 id="invoice-title">Facture patient</h2><p id="invoice-document-meta"></p></div><div class="invoice-editor-header-actions"><button type="button" id="invoice-preview-button" aria-label="Aperçu PDF">{% from '_agenda_icons.html' import icon %}{{ icon('list',18) }}<span>PDF</span></button><button type="button" data-invoice-close aria-label="Fermer la facture">×</button></div></header>
+  {% set split_desk = desk_page and not secretary %}
+  {% if split_desk %}
+  <nav class="desk-pane-tabs" aria-label="Dossier patient">
+    <button type="button" data-pane="report" aria-controls="report-modal">Compte rendu</button>
+    <button type="button" data-pane="invoice" aria-controls="desk-invoice-pane">Facture</button>
+    <button type="button" data-close-workspace aria-label="Fermer le dossier">×</button>
+  </nav>
+  {% include '_appointment_reporting.html' %}
+  <div id="desk-invoice-pane">
+  {% endif %}
+  <header class="invoice-dialog-header"><div><p class="appointment-eyebrow">FACTURE PATIENT</p><h2 id="invoice-title">Facture patient</h2><p id="invoice-document-meta"></p>{% if split_desk %}<button type="button" id="desk-amount-link" hidden></button>{% endif %}</div><div class="invoice-editor-header-actions"><button type="button" id="invoice-preview-button" aria-label="Aperçu PDF">{% from '_agenda_icons.html' import icon %}{{ icon('list',18) }}<span>PDF</span></button><button type="button" data-invoice-close aria-label="Fermer la facture">×</button></div></header>
   <p id="invoice-feedback" class="invoice-feedback" role="status" aria-live="polite"></p>
   <div id="invoice-unsaved" class="invoice-warning" hidden>Des modifications ne sont pas enregistrées. <button type="button" id="invoice-keep-editing">Continuer la saisie</button><button type="button" id="invoice-discard-close">Fermer sans enregistrer</button></div>
   <div class="invoice-editor-grid">
@@ -10,6 +21,7 @@
       {% if not secretary %}<details id="invoice-amount-correction" class="desk-detail" hidden><summary>Modifier le montant</summary>
         <form id="invoice-correction-form">
           <label>Nouvelle part patient (€)<input name="patient_amount" type="number" step="0.01" min="0" max="10000" inputmode="decimal" required></label>
+          {{ amount_presets() }}
           <label>Motif de correction<input name="reason" maxlength="300" required></label>
           <button type="submit" class="agenda-primary-action">Enregistrer la correction</button>
         </form></details>{% endif %}
@@ -17,9 +29,21 @@
       <a class="invoice-qr-link" id="invoice-payment-qr" target="_blank" rel="noopener noreferrer" hidden>Afficher le QR de la facture ↗</a>
       {% endif %}
       {% if agenda_only %}<button type="button" id="desk-perform">Confirmer l’examen réalisé</button>{% endif %}
+      {% if not agenda_only %}
       <nav class="invoice-step-tabs" id="invoice-step-tabs" aria-label="Étapes de facturation"><button type="button" data-invoice-step-tab="patient" aria-current="step"><span>1</span> Patient</button><button type="button" data-invoice-step-tab="exam"><span>2</span> Examen</button><button type="button" data-invoice-step-tab="amounts"><span>3</span> Montants</button></nav>
+      {% endif %}
       <form id="invoice-form" autocomplete="off">
         <fieldset id="invoice-fields"><legend class="invoice-visually-hidden">Patient et examen</legend>
+        {% if agenda_only %}
+        <div class="invoice-fields-grid invoice-identity">
+          <label>Prénom<input name="patient_first_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label>
+          <label>Nom<input name="patient_last_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label>
+          {% if not secretary %}<label class="invoice-wide">N° de registre national<input name="national_number" maxlength="15" inputmode="numeric" placeholder="11 chiffres"></label>{% endif %}
+          <label class="invoice-wide">Examen · INAMI<select name="billing_code" required><option value="">Choisir un examen</option>{% for item in internal_billing_choices|default(billing_choices) %}<option value="{{ item.code }}">{{ item.code }} · {{ item.label }}</option>{% endfor %}</select></label>
+          <label>Date de l’examen<input name="examination_date" {% if secretary %}readonly{% endif %} type="date" required></label>
+          <label>Assurabilité<select name="insurance_status" required><option value="">À vérifier</option><option value="normal">Normal</option><option value="bim">BIM</option></select></label>
+        </div>
+        {% else %}
         <section class="invoice-step" data-invoice-step="patient">
           <div class="invoice-fields-grid">
             <label class="invoice-wide">Prénom et nom<input name="patient_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label>
@@ -39,20 +63,36 @@
           </div>
         </section>
         <section class="invoice-step" data-invoice-step="amounts" hidden>
+        {% endif %}
           <section class="invoice-amounts" aria-label="Répartition des honoraires">
             <div class="invoice-fields-grid">
               <label>Part mutualité (€)<input name="insurance_amount" type="number" inputmode="decimal" min="0" max="10000" step="0.01" required></label>
               <label>Part patient (€)<input name="patient_amount" type="number" inputmode="decimal" min="0" max="10000" step="0.01" required></label>
             </div>
+            {% if agenda_only %}{{ amount_presets() }}{% endif %}
             <div class="invoice-balance" aria-live="polite">
               <p>Honoraires totaux <strong id="invoice-total">—</strong></p>
               <p>Reste à payer <strong id="invoice-balance">—</strong></p>
             </div>
           </section>
+        {% if agenda_only %}
+        <details class="invoice-doctor-details invoice-extra">
+          <summary>Détails de facturation</summary>
+          <div class="invoice-fields-grid">
+            <label class="invoice-wide">Libellé de l’examen<textarea name="examination" maxlength="1000" rows="2" required></textarea></label>
+            <label>Radiologue<input name="doctor_name" {% if secretary %}readonly{% endif %} maxlength="255" required></label>
+            <label>N° INAMI<input name="doctor_inami" {% if secretary %}readonly{% endif %} maxlength="40" required></label>
+            <label>Prescripteur<input name="prescriber_name" maxlength="255"></label>
+            <label>Mutualité<input name="mutuality" maxlength="150"></label>
+            <label class="invoice-wide">Motif du montant<input name="reason" maxlength="300"></label>
+          </div>
+        </details>
+        {% else %}
           <label>Motif du montant · facultatif<input name="reason" maxlength="300"></label><p class="invoice-issue-note">Reprenez les montants du justificatif. Paiement à 30 jours.</p>
         </section>
+        {% endif %}
         </fieldset>
-        <div class="invoice-form-actions"><button type="submit" id="invoice-save" formnovalidate>Enregistrer</button><button type="button" class="agenda-primary-action" id="invoice-next">Continuer {{ '→' }}</button><button type="button" class="agenda-primary-action" id="invoice-issue" hidden>Valider et émettre la facture</button></div>
+        <div class="invoice-form-actions"><button type="submit" id="invoice-save" formnovalidate>Enregistrer</button>{% if not agenda_only %}<button type="button" class="agenda-primary-action" id="invoice-next">Continuer {{ '→' }}</button>{% endif %}<button type="button" class="agenda-primary-action" id="invoice-issue" hidden>Valider et émettre la facture</button></div>
       </form>
       <details id="invoice-mail-panel" class="desk-detail" hidden><summary>Envoyer la facture</summary><form id="invoice-mail-form">
         <label>Adresse e-mail du destinataire<input type="email" name="recipient" maxlength="254" required></label>
@@ -69,6 +109,7 @@
       <details class="invoice-efact-note"><summary>Part mutualité</summary><p>En tiers payant électronique, remettez également le justificatif détaillé au patient.</p></details>
     </aside>
   </div>
+  {% if split_desk %}</div>{% endif %}
 </dialog>
 <dialog id="invoice-settings-dialog" class="invoice-dialog invoice-settings-dialog" aria-labelledby="invoice-settings-title">
   <header class="invoice-dialog-header"><div><p class="appointment-eyebrow">FACTURATION · PARAMÈTRES PRIVÉS</p><h2 id="invoice-settings-title">Coordonnées du cabinet</h2></div><button type="button" id="invoice-settings-close" aria-label="Fermer les paramètres">×</button></header>
@@ -80,6 +121,10 @@
       <label class="invoice-wide">Adresse de facturation du cabinet<textarea name="address" maxlength="700" rows="3" required></textarea></label>
       <label>N° entreprise · BCE<input name="enterprise_number" maxlength="30" required></label><label>Nom du radiologue<input name="doctor_name" maxlength="255" required></label>
       <label>N° INAMI du radiologue<input name="doctor_inami" maxlength="40" required></label>
+      {% if agenda_only and not secretary %}<details class="invoice-wide invoice-doctor-details">
+        <summary>Autres radiologues pour les comptes rendus</summary>
+        <label>Un nom par ligne<textarea name="report_radiologists" maxlength="2000" rows="3"></textarea></label>
+      </details>{% endif %}
       <label>Conventionnement<select name="convention_status"><option value="unconfirmed">À confirmer</option><option value="conventionne">Conventionné</option><option value="non_conventionne">Non conventionné</option><option value="partiel">Partiellement conventionné</option></select></label>
       <label>Titulaire du compte<input name="account_holder" maxlength="255" required></label><label>IBAN<input name="iban" maxlength="50" required autocomplete="off"></label>
       <label>BIC (facultatif)<input name="bic" maxlength="20"></label><label>Montant patient proposé · EUR<input name="default_patient_amount" type="number" step="0.01" min="0" max="10000" required value="20.00"></label>

@@ -3,7 +3,7 @@
   const descriptions = new Map([...document.querySelectorAll('#internal-billing-options option')].map(option=>[option.value,option.label]));
   function paint(form) {
     const field=form.elements.billing_code;
-    if(!field) return;
+    if(!field || !form.querySelector('.internal-billing-picker')) return;
     const target=form.querySelector('[data-billing-description]');
     target.textContent=descriptions.get(field.value) || (field.value ? 'Sélectionnez un code de la liste.' : 'Choisissez la prestation correspondant à l’examen réalisé.');
     form.querySelector('[data-copy-status]').textContent='';

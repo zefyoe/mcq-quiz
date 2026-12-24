@@ -40,6 +40,15 @@ def unpack(value):
     return json.loads(value or '{}')
 
 
+def report_billing(context_key):
+    """Read only the handoff fields. Viewing a report must not create an invoice."""
+    item = PatientInvoice.query.filter_by(context_key=context_key).first()
+    if not item:
+        return dict(source_key=context_key, revision=0, patient_cents=None)
+    return dict(source_key=context_key, revision=item.revision, id=item.id,
+                state=item.state, patient_cents=unpack(item.data_json)['patient_cents'])
+
+
 def money(value):
     try:
         amount=Decimal(str(value).strip().replace(',','.'))
@@ -69,8 +78,15 @@ def settings_missing(data):
     return [name for name in ('legal_name','address','enterprise_number','doctor_name','doctor_inami','account_holder','iban') if not data.get(name)]
 
 
+def report_radiologists():
+    settings, _ = settings_data()
+    names = [settings['doctor_name'], *settings.get('report_radiologists', '').splitlines()]
+    return list(dict.fromkeys(name.strip() for name in names if name.strip()))
+
+
 def invoice_payload(item):
     issuer = unpack(item.issuer_json) if item.state == 'issued' else settings_data()[0]
+    issuer.pop('report_radiologists', None)
     data=unpack(item.data_json)
     if secretary():data.pop('national_number',None)
     return dict(id=item.id,state=item.state,revision=item.revision,number=item.number or '',data=data,
@@ -230,6 +246,13 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
             value=request.form.get(name,'').strip()
             if len(value)>limit:return failure('Le champ '+name+' est trop long.')
             settings[name]=value
+        if AGENDA_ONLY and 'report_radiologists' in request.form:
+            names = request.form['report_radiologists'].strip()
+            if len(names) > 2000 or any(len(name.strip()) > 255 for name in names.splitlines()):
+                return failure('Limitez chaque nom de radiologue à 255 caractères et la liste à 2 000 caractères.')
+            if names and not settings['doctor_name']:
+                return failure('Indiquez le nom du radiologue principal.')
+            settings['report_radiologists'] = names
         settings['iban']=re.sub(r'\s','',settings['iban']).upper()
         settings['doctor_inami']=re.sub(r'[ .-]','',settings['doctor_inami'])
         settings['enterprise_number']=re.sub(r'[ .-]','',settings['enterprise_number'])
@@ -295,6 +318,19 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         denied=authorize(True)
         if denied:return denied
         values=request.form;source={};settings,_=settings_data()
+        requested_cents = None
+        if 'patient_amount' in values:
+            if not AGENDA_ONLY or secretary() or values.get('historical_id'):
+                abort(403)
+            if not values.get('source_key') or values.get('revision', type=int) is None:
+                return failure('Rouvrez le dossier pour vérifier la facture.', 409)
+            amount = values['patient_amount'].strip()
+            if not re.fullmatch(r'[0-9]{1,5}([.,][0-9]{1,2})?', amount):
+                return failure('Indiquez un montant en euros avec deux décimales maximum.')
+            try:
+                requested_cents = money(amount)
+            except ValueError as error:
+                return failure(str(error))
         if values.get('historical_id'):
             if secretary():abort(403)
             record=HistoricalDossier.query.filter_by(id=values.get('historical_id',type=int)).with_for_update().first()
@@ -322,13 +358,26 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
                 source.update(national_number=details.national_number,billing_code=details.billing_code or source.get('billing_code',''))
         if values.get('source_key') and values['source_key'] != key:
             return failure('Ce rendez-vous a changé. Actualisez la liste.', 409)
-        existing=PatientInvoice.query.filter_by(context_key=key).first()
+        existing=PatientInvoice.query.filter_by(context_key=key).with_for_update().first()
+        if requested_cents is not None:
+            if existing and existing.state != 'draft':
+                return failure('Facture déjà émise. Ouvrez-la dans Factures pour la consulter.', 409)
+            if (existing and (existing.id != values.get('invoice_id') or stale(existing))) or (
+                    not existing and (values.get('revision', type=int) != 0 or values.get('invoice_id'))):
+                return failure('Ce brouillon a changé. Rouvrez le dossier avant de modifier le montant.', 409)
+            if existing:
+                data = unpack(existing.data_json)
+                previous = data['patient_cents']
+                if previous != requested_cents:
+                    data['patient_cents'] = requested_cents
+                    existing.updated_at = datetime.utcnow()
+                    return update(existing, data, f'Brouillon modifié depuis le dossier · Patient {euro(previous)} → {euro(requested_cents)}')
         if existing:return jsonify(ok=True,invoice=invoice_payload(existing),existing=True)
         code=source.get('billing_code','');tariff=INAMI_ULTRASOUND_BY_CODE.get(code,{}) if code in INTERNAL_INAMI_CODES else {}
         data={name:str(source.get(name,'') or '') for name in DATA_FIELDS}
         data.update(examination=source.get('examination') or tariff.get('label_fr','Examen échographique'),
-            patient_country='Belgique',doctor_name=settings['doctor_name'],doctor_inami=settings['doctor_inami'],
-            patient_cents=settings['default_patient_cents'],
+            patient_country='' if AGENDA_ONLY else 'Belgique',doctor_name=settings['doctor_name'],doctor_inami=settings['doctor_inami'],
+            patient_cents=settings['default_patient_cents'] if requested_cents is None else requested_cents,
             insurance_cents=tariff.get('exam_reimbursement_cents',0),tariff_reference='2026-01-01' if tariff else '')
         item=PatientInvoice(id=str(uuid.uuid4()),context_key=key,data_json=json.dumps(data,ensure_ascii=False))
         db.session.add(item)
@@ -336,7 +385,7 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         try:db.session.commit()
         except IntegrityError:
             db.session.rollback();item=PatientInvoice.query.filter_by(context_key=key).first()
-            if item is None:return failure('Facture non créée. Réessayez.',409)
+            if item is None or requested_cents is not None:return failure('Rouvrez le dossier pour vérifier la facture.',409)
         return jsonify(ok=True,invoice=invoice_payload(item))
 
     @app.route('/admin/appointments/invoices/<invoice_id>',methods=['GET','POST'])
@@ -349,14 +398,28 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         if stale(item):return failure('Ce brouillon a changé dans une autre fenêtre. Rechargez-le avant de modifier.',409)
         data=unpack(item.data_json)
         before=data.copy()
+        if AGENDA_ONLY and not secretary() and 'patient_first_name' in request.form:
+            first = request.form['patient_first_name'].strip()
+            last = request.form.get('patient_last_name', '').strip()
+            if not first or not last or len(first) + len(last) + 1 > 255:
+                return failure('Indiquez un prénom et un nom (255 caractères maximum au total).')
+            # Keep the split for compound given names. Older consumers use the full name.
+            data.update(patient_name=f'{first} {last}', patient_first_name=first, patient_last_name=last)
         for name,limit in DATA_FIELDS.items():
             if secretary() and name in ('national_number','examination_date','doctor_name','doctor_inami','patient_name'):
                 if name.startswith('doctor_') and not data.get(name):data[name]=settings_data()[0][name]
                 continue
-            value=request.form.get(name,'').strip()
+            if name not in request.form:
+                continue  # Contact fields omitted by the compact editor stay intact.
+            if name == 'patient_name':
+                if 'patient_first_name' in request.form:
+                    continue
+                data.pop('patient_first_name', None)
+                data.pop('patient_last_name', None)
+            value=request.form[name].strip()
             if len(value)>limit:return failure('Le champ '+name+' est trop long.')
             data[name]=value
-        if data['patient_email'] and not valid_email(data['patient_email']):return failure('Adresse e-mail du patient invalide.')
+        if 'patient_email' in request.form and data['patient_email'] and not valid_email(data['patient_email']):return failure('Adresse e-mail du patient invalide.')
         data['national_number']=re.sub(r'[ .-]','',data['national_number'])
         if data['national_number'] and not re.fullmatch(r'\d{11}',data['national_number']):return failure('Le numéro de dossier doit contenir 11 chiffres.')
         data['doctor_inami']=re.sub(r'[ .-]','',data['doctor_inami'])
@@ -392,8 +455,11 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
             return failure('Rendez-vous annulé. Rétablissez-le avant émission.',409)
         if secretary() and not data.get('performed'):return failure('Confirmez la réalisation de l’examen avant émission.')
         if settings_missing(issuer):return failure('Complétez les coordonnées de facturation du cabinet dans Paramètres.')
-        required=('patient_name','patient_street','patient_postcode','patient_city','examination','examination_date','billing_code','doctor_name','doctor_inami','mutuality')
-        if any(not data.get(name) for name in required):return failure('Complétez le patient, son adresse, le médecin, la mutualité et l’examen avant d’émettre.')
+        issuer.pop('report_radiologists', None)
+        required=('patient_name','examination','examination_date','billing_code','doctor_name','doctor_inami')
+        if any(not data.get(name) for name in required):return failure('Complétez le patient, le médecin et l’examen avant d’émettre.')
+        if not AGENDA_ONLY and not all(data.get(k) for k in ('patient_street','patient_postcode','patient_city','mutuality')):
+            return failure('Complétez l’adresse et la mutualité du patient.')
         if len([c for c in data['patient_name'] if c.isalpha()])<5 or len(data['patient_name'].split())<2:return failure('Indiquez le prénom et le nom complets du patient.')
         if data['billing_code'] not in INTERNAL_INAMI_CODES or not re.fullmatch(r'\d{11}',data['doctor_inami']):return failure('Vérifiez le code de l’examen et le numéro INAMI du médecin.')
         try:exam_date=date.fromisoformat(data['examination_date'])
@@ -520,7 +586,8 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         except IntegrityError:return failure('Cette demande d’envoi existe déjà. Rechargez la facture.',409)
         try:
             provider_id=send_invoice(connection=connection,secret=app.secret_key,recipient=recipient,
-                pdf=item.pdf_data,number=item.number,message_key='invoice-'+token)
+                pdf=item.pdf_data,number=item.number,message_key='invoice-'+token,
+                no_payment=unpack(item.data_json)['patient_cents'] == 0)
         except ReportMailError as error:
             item=db.session.get(PatientInvoice,invoice_id);item.email_state='uncertain'
             event(item,'Envoi de facture non confirmé')
@@ -703,16 +770,16 @@ def register_internal_invoices(app, *, exam_labels, slots, admin_required, ensur
         invoices={i.context_key:i for i in visible_invoices().filter(PatientInvoice.context_key.in_([r['context_key'] for r in rows]))}
         groups={'À facturer':[], 'À vérifier':[], 'Échéance dépassée':[]}
         for row in rows:
+            row['moment'] = datetime.fromisoformat(row['starts_at'])
             i=invoices.get(row['context_key'])
             d=unpack(i.data_json) if i else {}
             issued=i and i.state=='issued'
-            row.update(item=i,d=d,issued=issued,performed=issued or d.get('performed'),action='address')
+            row.update(item=i,d=d,issued=issued,performed=issued or d.get('performed'))
             if not issued:
                 if d.get('performed'):groups['À facturer'].append((i.id,row['patient_name'],row['starts_at'][11:]))
-                if all(d.get(k) for k in ('patient_street','patient_postcode','patient_city')):
-                    row['action']='issue' if row['performed'] else ('perform' if day<=today else 'draft')
+                row['action']='issue' if row['performed'] else ('perform' if day<=today else 'draft')
             else:
-                row['patient']='Sans objet' if not d['patient_cents'] else 'Réglé' if i.paid_on else COLLECTION[d.get('collection','desk')]
+                row['patient']='Gratuit' if not d['patient_cents'] else 'Réglé' if i.paid_on else COLLECTION[d.get('collection','desk')]
                 row['insurer']=INSURER[d.get('insurer','pending')] if d['insurance_cents'] else 'Sans objet'
                 if i.paid_on:
                     row['action']='view' if d.get('receipt')=='sent' else 'review' if d.get('receipt') in ('uncertain','sending') else 'receipt'

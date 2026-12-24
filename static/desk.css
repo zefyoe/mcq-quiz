@@ -42,3 +42,74 @@
 .desk .desk-top button,.desk .desk-list button,.desk .desk-actions a { margin:0 }
 .desk-info > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 @media(max-width:370px){.desk form.desk-date { flex-wrap:wrap }.desk form.desk-date input { min-width:140px }}
+
+/* Reception opens one dialog with two independently scrollable work areas. */
+.desk-pane-tabs, #invoice-editor.with-report #report-close,
+#invoice-editor.with-report .patient-navigation { display:none; }
+#invoice-editor.with-report[open] {
+  box-sizing:border-box; width:calc(100% - 32px); max-width:1580px;
+  height:calc(100dvh - 32px); margin:auto; inset:0; display:grid;
+  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr); overflow:hidden; background:#fff;
+}
+#invoice-editor.with-report #report-modal {
+  position:static; width:100%; min-width:0; height:100%; border:0;
+  border-right:1px solid #d5e3dd; box-shadow:none; animation:none;
+}
+#invoice-editor.with-report #desk-invoice-pane { min-width:0; overflow:auto; overscroll-behavior:contain; }
+#invoice-editor.with-report .report-drawer-header, #invoice-editor.with-report .invoice-dialog-header {
+  box-sizing:border-box; min-height:126px; padding:14px 24px; background:#f6faf8; border-bottom:1px solid #dae7e1;
+}
+#invoice-editor.with-report .report-drawer-header h2, #invoice-editor.with-report .invoice-dialog-header h2 {
+  margin:4px 0 0; font-size:clamp(18px,1.6vw,23px); color:#1e443b; letter-spacing:-.03em; overflow-wrap:anywhere;
+}
+#invoice-editor.with-report .appointment-eyebrow { font-size:11px; margin:0; letter-spacing:.12em; color:#48695e; }
+#invoice-editor.with-report .invoice-dialog-header p:not(.appointment-eyebrow) { margin-top:3px; }
+#invoice-editor.with-report .invoice-editor-grid { display:block; }
+#invoice-editor.with-report .invoice-preview-column { position:static; max-height:none; }
+#desk-patient-details { margin:10px 0 16px; }
+#desk-patient-details summary { cursor:pointer; padding:10px 0; color:#346452; font-size:14px; font-weight:550; }
+#invoice-editor.with-report .patient-identifier-form { grid-template-columns:minmax(0,1fr); }
+#invoice-editor.with-report .report-fields-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#invoice-editor.with-report .report-drawer-content { padding-bottom:30px; }
+#invoice-editor.with-report #report-patient-summary { font-size:14px; color:#3e6055; }
+#invoice-editor.with-report #report-form textarea, #invoice-editor.with-report #report-readonly-text {
+  min-height:clamp(275px,37vh,540px); background:#fff; font:16px/1.65 system-ui,sans-serif;
+  border:1px solid #c9dcd4; border-radius:12px; padding:18px; color:#1e3730;
+}
+#invoice-editor.with-report #report-form textarea { height:clamp(280px,37vh,540px); resize:vertical; }
+#invoice-editor.with-report #report-form textarea:focus { outline:2px solid #217564; outline-offset:1px; }
+#invoice-editor.with-report #report-save { color:white; background:#166858; border-color:#166858; }
+#invoice-editor.with-report .patient-workflow button[aria-pressed=true] { color:#14584d; background:#e4f2eb; border-color:#9fc6b6; }
+#invoice-editor.with-report .report-actions { flex-wrap:wrap; }
+#invoice-editor.with-report #report-modal button { min-height:42px; font-size:13px; }
+#invoice-editor.with-report #report-billing button[type=submit] { background:#15685b; color:white; }
+@media(max-width:1030px) {
+  #invoice-editor.with-report .invoice-fields-grid, #invoice-editor.with-report .report-fields-row { grid-template-columns:minmax(0,1fr); }
+  #invoice-editor.with-report .invoice-form-column, #invoice-editor.with-report .invoice-dialog-header,
+  #invoice-editor.with-report .report-drawer-header { padding:16px; }
+  #invoice-editor.with-report .invoice-editor-header-actions button span { display:none; }
+}
+@media(max-width:759px) {
+  #invoice-editor.with-report[open] { width:100%; height:100dvh; border:none; border-radius:0; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  #invoice-editor.with-report .desk-pane-tabs { display:flex; padding:8px; gap:6px; background:#edf5f1; }
+  #invoice-editor.with-report .desk-pane-tabs button { min-height:44px; margin:0; flex:1; font-size:14px; }
+  #invoice-editor.with-report .desk-pane-tabs [aria-pressed=true] { background:#175f54; color:white; }
+  #invoice-editor.with-report .desk-pane-tabs [data-close-workspace] { flex:0 0 44px; font-size:24px; }
+  #invoice-editor.with-report [data-invoice-close],
+  #invoice-editor.with-report[data-active-pane=report] #desk-invoice-pane,
+  #invoice-editor.with-report[data-active-pane=invoice] #report-modal { display:none; }
+  #invoice-editor.with-report .report-drawer-header,#invoice-editor.with-report .invoice-dialog-header { min-height:74px; }
+}
+#invoice-editor #desk-amount-link:not([hidden]) {
+  margin:5px 0 0; min-height:32px; border:0; border-radius:8px; padding:6px 10px;
+  color:#14584d; background:#e1f2eb; font-size:14px; font-weight:650; font-variant-numeric:tabular-nums;
+}
+#invoice-editor.with-report .invoice-form-actions { bottom:0; padding:12px 0; }
+#invoice-editor.with-report #report-billing { display:block; }
+#invoice-editor.with-report .desk-pane-tabs > button[data-pane][aria-pressed=true] { background:#175f54; color:white; }
+#invoice-editor.with-report .desk-pane-tabs > [data-close-workspace] { background:white; border:1px solid #d5e3dd; border-radius:10px; color:#18443a; }
+@media(max-width:759px) {
+  #invoice-editor.with-report .report-drawer-header { min-height:74px; }
+  #invoice-editor.with-report .invoice-dialog-header { min-height:96px; }
+}

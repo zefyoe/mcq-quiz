@@ -99,10 +99,12 @@ def send_gmail_report(*, connection, secret, recipient, pdf, message_key):
         filename="compte-rendu-radiologique.pdf")
 
 
-def send_gmail_invoice(*, connection, secret, recipient, pdf, number, message_key):
+def send_gmail_invoice(*, connection, secret, recipient, pdf, number, message_key, no_payment=False):
+    note = ("Aucun paiement ne vous est demandé." if no_payment else
+            "Les coordonnées bancaires, la communication et l’échéance figurent sur le document.")
     return send_gmail_message(connection=connection,secret=secret,recipient=recipient,pdf=pdf,message_key=message_key,
         subject="Votre facture "+number+" - "+PRACTICE_NAME,
-        body="Bonjour,\n\nVeuillez trouver votre facture en pièce jointe. Les coordonnées bancaires, la communication et l’échéance figurent sur le document.\n\n"+PRACTICE_NAME,
+        body="Bonjour,\n\nVeuillez trouver votre facture en pièce jointe. "+note+"\n\n"+PRACTICE_NAME,
         filename="facture-"+number+".pdf")
 
 

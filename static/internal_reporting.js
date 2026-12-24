@@ -5,6 +5,9 @@
   const request = window.internalAgenda.request;
   const emailForm = byId('report-email-form'), detailsForm = byId('patient-details-form');
   const uploadForm = byId('patient-request-form');
+  const billingForm = byId('report-billing');
+  const split = !!byId('desk-invoice-pane');
+  let billing = null, billingDirty = false;
   let busy = false, loaded = false, dirty = false, identityDirty = false, requestDirty = false;
   let savedReport = null, prescription = null, pdfUrl = null, opener = null;
   let emailEnabled = false, emailAttempt = null;
@@ -38,7 +41,7 @@
     busy = value;
     panel.setAttribute('aria-busy', String(value));
     panel.querySelectorAll('button').forEach(button => { button.disabled = value; });
-    panel.querySelectorAll('form input:not([type=hidden]),form textarea').forEach(input => { input.disabled = loading; });
+    panel.querySelectorAll('form input:not([type=hidden]),form textarea,select[name=radiologist]').forEach(input => { input.disabled = loading; });
     byId('report-email-fields').disabled = value || !emailEnabled;
     navigation();
   }
@@ -97,14 +100,76 @@
     if (tab === 'request' && prescription) byId('patient-request-preview').src = prescription.view_url;
   }
   function mayLeave() {
-    return !(dirty || identityDirty || requestDirty) || confirm('Des modifications ne sont pas enregistrées. Quitter ce patient sans les enregistrer ?');
+    return !(dirty || identityDirty || requestDirty || billingDirty) || confirm('Des modifications ne sont pas enregistrées. Quitter ce patient sans les enregistrer ?');
   }
+  function displayBilling(value) {
+    if (!billingForm) return;
+    billing = value;
+    billingForm.hidden = !billing;
+    if (!billing) return;
+    const issued = billing.state === 'issued';
+    const input = billingForm.elements.patient_amount;
+    input.readOnly = issued;
+    input.value = billing.patient_cents == null ? '' : (billing.patient_cents / 100).toFixed(2).replace('.', ',');
+    billingForm.querySelector('.patient-amount-presets').hidden = issued;
+    input.dispatchEvent(new Event('amount-loaded', {bubbles:true}));
+    billingDirty = false;
+    byId('report-billing-status').textContent = issued ? 'Facture déjà émise' : '';
+  }
+  billingForm?.addEventListener('input', () => {
+    billingDirty = !split;
+    byId('report-billing-status').textContent = '';
+  });
+  billingForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !loaded || !billing) return;
+    const status = byId('report-billing-status');
+    if (split) {
+      billingForm.dispatchEvent(new Event('show-invoice', {bubbles:true}));
+      return;
+    }
+    if (requestDirty || identityDirty) {
+      status.textContent = requestDirty ? 'Enregistrez d’abord la demande importée.' : 'Enregistrez d’abord le dossier et le code.';
+      if (requestDirty) selectTab('request');
+      (requestDirty ? uploadForm : detailsForm).scrollIntoView({block:'center'});
+      (requestDirty ? byId('patient-request-status') : byId('patient-details-status')).textContent = status.textContent;
+      return;
+    }
+    if (dirty && (!await saveReport() || dirty)) {
+      status.textContent = 'Vérifiez l’enregistrement du compte rendu avant de continuer.';
+      return;
+    }
+    const data = contextData();
+    data.set('patient_amount', billingForm.elements.patient_amount.value);
+    data.set('source_key', billing.source_key);
+    data.set('revision', billing.revision);
+    data.set('invoice_id', billing.id || '');
+    setBusy(true);
+    panel.inert = true;
+    try {
+      const id = billing.state === 'issued' ? billing.id :
+        (await request(billingForm.action, {method:'POST', body:data})).invoice.id;
+      billingDirty = false;
+      // Avoid restoring an outdated draft revision when returning via Back.
+      panel.hidden = true;
+      document.body.classList.remove('report-panel-open');
+      location.assign(billingForm.action + '#invoice=' + encodeURIComponent(id));
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      panel.inert = false;
+      setBusy(false);
+    }
+  });
   async function openPatient(button) {
     if (busy || !mayLeave()) return;
     if (window.internalHistory && !window.internalHistory.close()) return;
     opener = button; loaded = false; savedReport = null; dirty = false; identityDirty = false; requestDirty = false;
     emailEnabled = false; emailAttempt = null; prescription = null;
     discardPdf(); form.reset(); detailsForm.reset(); uploadForm.reset(); emailForm.reset();
+    displayBilling(null);
+    billingDirty = false;
+    panel.querySelector('.report-drawer-content').scrollTop = 0;
     byId('patient-request-preview').removeAttribute('src');
     paintPrescription(null);
     byId('report-readonly-text').textContent = '';
@@ -115,7 +180,8 @@
     form.elements.reservation_start.value = button.dataset.reportReservation || '';
     byId('report-patient-summary').textContent = button.dataset.reportPatient + ' · ' + button.dataset.reportExam + ' · ' + button.dataset.reportDate;
     byId('report-title').textContent = button.dataset.reportPatient;
-    panel.hidden = false; document.body.classList.add('report-panel-open');
+    panel.hidden = false;
+    if (!split) document.body.classList.add('report-panel-open');
     byId('report-readonly').hidden = true; form.hidden = true;
     byId('patient-report-tab').textContent = 'Créer un compte rendu';
     selectTab(button.dataset.reportAction === 'request' ? 'request' : 'report');
@@ -124,9 +190,23 @@
     try {
       const query = '?' + context();
       const [result, patient] = await Promise.all([request(panel.dataset.storageEndpoint + query), request(panel.dataset.patientEndpoint + query)]);
+      if (split && (patient.billing?.source_key !== button.dataset.sourceKey ||
+          patient.billing.id !== byId('desk-invoice-pane').dataset.invoiceId)) {
+        throw new Error('Ce rendez-vous a changé. Fermez le dossier et actualisez la liste.');
+      }
       emailEnabled = result.email_enabled === true;
       byId('report-email-setup').hidden = emailEnabled;
       savedReport = result.report;
+      form.elements.report_date.value = result.appointment_date;
+      const doctor = form.elements.radiologist;
+      if (doctor instanceof HTMLSelectElement) {
+        const names = new Set(result.radiologists);
+        // A previously signed report keeps its actual author, even after a staff change.
+        if (savedReport) names.add(savedReport.radiologist || '');
+        if (!names.size) names.add('');
+        doctor.replaceChildren(...Array.from(names, name =>
+          new Option(name || (savedReport ? 'Non renseigné' : 'À définir dans les paramètres du cabinet'), name)));
+      }
       if (savedReport) {
         form.elements.report_text.value = savedReport.report_text;
         form.elements.report_date.value = savedReport.report_date;
@@ -139,20 +219,22 @@
       detailsForm.elements.billing_code.value = patient.billing_code || '';
       window.internalBilling.paint(detailsForm);
       paintPrescription(patient.prescription);
+      if (!split) displayBilling(patient.billing);
+      else panel.dispatchEvent(new Event('report-loaded', {bubbles:true}));
       loaded = true; showText();
     } catch (error) {
       byId('report-error').textContent = error.message; byId('report-save-status').textContent = '';
       byId('report-retry').hidden = false;
     } finally {
       setBusy(false);
-      if (!loaded) panel.querySelectorAll('form button,form input,form textarea').forEach(e => { e.disabled = true; });
+      if (!loaded) panel.querySelectorAll('form button,form input,form textarea,select[name=radiologist]').forEach(e => { e.disabled = true; });
     }
     if (loaded && button.dataset.reportAction === 'edit') startEdit();
     if (loaded && button.dataset.reportAction === 'identity') detailsForm.elements.national_number.focus();
   }
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-report-patient]');
-    if (button) openPatient(button);
+    if (button && !split) openPatient(button);
   });
   byId('report-retry').addEventListener('click', () => openPatient(opener));
   function close() {
@@ -161,10 +243,11 @@
     discardPdf(); byId('patient-request-preview').removeAttribute('src');
     form.reset(); detailsForm.reset(); uploadForm.reset(); emailForm.reset();
     savedReport = null; dirty = false; identityDirty = false; requestDirty = false; loaded = false;
+    billingDirty = false;
     panel.hidden = true; document.body.classList.remove('report-panel-open'); opener?.focus();
     return true;
   }
-  window.internalReporting = {close};
+  window.internalReporting = {close, openPatient, displayBilling};
   byId('report-close').addEventListener('click', close);
   byId('patient-request-tab').addEventListener('click', () => selectTab('request'));
   byId('patient-report-tab').addEventListener('click', () => selectTab('report'));
@@ -297,8 +380,8 @@
   byId('patient-next').addEventListener('click', () => movePatient(1));
   document.addEventListener('internal-patient-list-updated', navigation);
   panel.addEventListener('keydown', event => {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape' && !split) close();
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveReport(); }
   });
-  window.addEventListener('beforeunload', event => { if (dirty || identityDirty || requestDirty) { event.preventDefault(); event.returnValue = ''; } });
+  window.addEventListener('beforeunload', event => { if (dirty || identityDirty || requestDirty || billingDirty) { event.preventDefault(); event.returnValue = ''; } });
 })();

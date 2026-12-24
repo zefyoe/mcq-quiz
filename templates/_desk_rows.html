@@ -1,9 +1,16 @@
-{% set labels={'address':'Compléter l’adresse','issue':'Émettre la facture','perform':'Examen réalisé','draft':'Voir le brouillon','review':'Vérifier l’envoi','receipt':'Envoyer le reçu','view':'Voir la facture','mail':'Envoyer la facture','payment':'Vérifier le paiement'} %}
+{% set labels={'issue':'Émettre la facture','perform':'Examen réalisé','draft':'Voir le brouillon','review':'Vérifier l’envoi','receipt':'Envoyer le reçu','view':'Voir la facture','mail':'Envoyer la facture','payment':'Vérifier le paiement'} %}
 <div class="desk-grid">
 <section class="desk-list"><header><h2>{{ ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'][day.weekday()] }} {{ day.strftime('%d/%m') }}</h2><span>{{ rows|length }} rendez-vous</span></header>
 {% for r in rows %}
 {% set target %}{% if r.item %}data-invoice-open="{{ r.item.id }}"{% else %}data-invoice-create data-source-key="{{ r.context_key }}" data-invoice-appointment="{{ r.appointment_id }}" data-invoice-reservation="{{ r.reservation_start }}"{% endif %}{% endset %}
-<article><time>{{ r.starts_at[11:] }}</time><div class="desk-info"><button type="button" {{ target }}>{{ r.patient_name }}</button><span>{{ r.examination }}</span>
+<article data-patient-row data-appointment="{{ r.appointment_id }}" data-reservation="{{ r.reservation_start }}">
+<time>{{ r.starts_at[11:] }}</time><div class="desk-info">
+{% if secretary %}<button type="button" {{ target }}>{{ r.patient_name }}</button>
+{% else %}<button type="button" data-desk-workspace data-invoice-create data-source-key="{{ r.context_key }}"
+  data-invoice-appointment="{{ r.appointment_id }}" data-invoice-reservation="{{ r.reservation_start }}"
+  data-report-patient="{{ r.patient_name }}" data-report-exam="{{ r.examination }}" data-report-date="{{ r.moment.strftime('%d/%m/%Y à %H:%M') }}"
+  data-report-appointment="{{ r.appointment_id }}" data-report-reservation="{{ r.reservation_start }}">{{ r.patient_name }}</button>{% endif %}
+<span>{{ r.examination }}</span>
 <div>{% if r.issued %}<small>Patient · {{ r.patient }}</small> <small>Mutualité · {{ r.insurer }}</small>{% else %}<small>{{ 'Examen réalisé' if r.performed else 'Prévu' }}</small>{% endif %}</div></div>
 <div class="desk-actions">
 {% if r.action=='qr' %}<a class="primary" target="_blank" rel="noopener noreferrer" href="{{ url_for('admin_payment_qr',invoice_id=r.item.id) }}">Afficher le QR ↗</a>

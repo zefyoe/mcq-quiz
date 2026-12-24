@@ -5,6 +5,53 @@
   const settingsDialog=$('invoice-settings-dialog'), settingsForm=$('invoice-settings-form');
   const preview=$('invoice-pdf-preview');
   const searchSheet=$('invoice-patient-sheet');
+  const deskPane=$('desk-invoice-pane');
+  const stepTabs=$('invoice-step-tabs');
+  function showPane(name) {
+    editor.dataset.activePane = name;
+    editor.querySelectorAll('[data-pane]').forEach(button => {
+      button.setAttribute('aria-pressed',String(button.dataset.pane === name));
+    });
+  }
+  function syncReportAmount() {
+    if (!editor.classList.contains('with-report') || !$('report-retry').hidden) return;
+    window.internalReporting.displayBilling({id:invoice.id, state:invoice.state,
+      patient_cents:invoice.state==='issued' ? invoice.data.patient_cents :
+        form.elements.patient_amount.value === '' ? null : cents(form.elements.patient_amount.value)});
+  }
+  if (deskPane) {
+    $('desk-amount-link').onclick=()=>{
+      if (busy) return;
+      selectStep('amounts');
+      form.elements.patient_amount.focus();
+      form.elements.patient_amount.select();
+    };
+    editor.querySelectorAll('[data-pane]').forEach(button => button.onclick=()=>showPane(button.dataset.pane));
+    editor.querySelector('[data-close-workspace]').onclick=()=>close();
+    editor.addEventListener('report-loaded',syncReportAmount);
+    editor.addEventListener('show-invoice',()=>{
+      if (busy) return;
+      showPane('invoice');
+      if (invoice.state==='draft') {
+        selectStep('amounts',true);
+        if (dirty) run(save);
+      } else deskPane.scrollTop=0;
+    });
+    editor.addEventListener('input',event=>{
+      if (!editor.classList.contains('with-report') || event.target.name!=='patient_amount' || invoice.state!=='draft') return;
+      const left=$('report-billing').elements.patient_amount, right=form.elements.patient_amount;
+      if (event.target===left) {
+        right.value=left.value.replace(',','.');
+        paintPresets(right);
+        dirty=true;
+        amounts();
+        feedback('Modifications non enregistrées.');
+      } else if (event.target===right) {
+        left.value=right.value.replace('.',',');
+        paintPresets(left);
+      }
+    });
+  }
   const steps=['patient','exam','amounts'];let currentStep='patient';
   let invoice=null, dirty=false, busy=false, settingsRevision=0, gmailReady=false, attempt=null, missingSettings=[];
   let listChanged=false, opening=false;
@@ -12,6 +59,23 @@
   let settingsDirty=false,settingsSaving=false;
   const currency=cents=>new Intl.NumberFormat('fr-BE',{style:'currency',currency:'EUR'}).format(cents/100);
   const cents=value=>Math.round(Number(String(value).replace(',','.'))*100);
+  function paintPresets(input) {
+    const value = input.value.trim().replace(',', '.');
+    input.form.querySelectorAll('[data-patient-amount]').forEach(button => {
+      button.setAttribute('aria-pressed', String(value !== '' && Number(value) === Number(button.dataset.patientAmount)));
+    });
+  }
+  document.addEventListener('input', event => {
+    if (event.target.name === 'patient_amount') paintPresets(event.target);
+  });
+  document.addEventListener('amount-loaded', event => paintPresets(event.target));
+  document.addEventListener('click', event => {
+    const preset = event.target.closest('[data-patient-amount]');
+    if (!preset) return;
+    const input = preset.form.elements.patient_amount;
+    input.value = input.type === 'number' ? preset.dataset.patientAmount : preset.dataset.patientAmount.replace('.', ',');
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  });
   function feedback(message,error=false){$('invoice-feedback').textContent=message;$('invoice-feedback').classList.toggle('is-error',error);}
   async function request(url,body=null,signal=null) {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
@@ -32,20 +96,33 @@
     const insurance = form.elements.insurance_amount;
     const valid = input => input.value !== '' && input.validity.valid;
     $('invoice-balance').textContent = valid(patient) ? currency(cents(patient.value)) : '—';
+    const free = valid(patient) && cents(patient.value) === 0;
+    const note=form.querySelector('.invoice-issue-note');
+    if(note) note.textContent = free ? 'Aucun paiement demandé au patient.' :
+      'Reprenez les montants du justificatif. Paiement à 30 jours.';
+    if (deskPane) {
+      $('desk-amount-link').hidden = invoice.state !== 'draft';
+      $('desk-amount-link').textContent = free ? 'Gratuit · 0,00 €' : 'Part patient · ' + $('invoice-balance').textContent;
+    }
     $('invoice-total').textContent = valid(patient) && valid(insurance)
       ? currency(cents(patient.value) + cents(insurance.value)) : '—';
   }
   function selectStep(step,focus=false){
+    if(!stepTabs){
+      if(focus && step==='amounts')form.elements.patient_amount.focus();
+      return;
+    }
     currentStep=step;
     form.querySelectorAll('[data-invoice-step]').forEach(panel=>{panel.hidden=panel.dataset.invoiceStep!==step;});
     $('invoice-step-tabs').querySelectorAll('button').forEach(button=>{if(button.dataset.invoiceStepTab===step)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');});
     $('invoice-next').hidden=step==='amounts';$('invoice-issue').hidden=invoice?.state==='issued'||step!=='amounts';
     if(focus)form.querySelector('[data-invoice-step="'+step+'"] input, [data-invoice-step="'+step+'"] select')?.focus();
   }
-  $('invoice-step-tabs').addEventListener('click',event=>{const tab=event.target.closest('[data-invoice-step-tab]');if(tab&&!busy)selectStep(tab.dataset.invoiceStepTab,true);});
-  $('invoice-next').addEventListener('click',()=>{if(!busy)selectStep(steps[Math.min(2,steps.indexOf(currentStep)+1)],true);});
+  stepTabs?.addEventListener('click',event=>{const tab=event.target.closest('[data-invoice-step-tab]');if(tab&&!busy)selectStep(tab.dataset.invoiceStepTab,true);});
+  $('invoice-next')?.addEventListener('click',()=>{if(!busy)selectStep(steps[Math.min(2,steps.indexOf(currentStep)+1)],true);});
   function state() {
     const issued=invoice.state==='issued';
+    if (issued && editor.open) syncReportAmount();
     const correction = $('invoice-amount-correction');
     if(correction)correction.hidden=!issued||Boolean(invoice.paid_on);
     const qr = $('invoice-payment-qr');
@@ -54,15 +131,16 @@
       qr.hidden = !issued || !payable || Boolean(invoice.qr_error);
       qr.href = base + '/' + encodeURIComponent(invoice.id) + '/qr';
       $('invoice-qr-error').textContent = invoice.qr_error || '';
-      $('invoice-qr-error').hidden = !payable || !invoice.qr_error;
+      $('invoice-qr-error').hidden = !issued || !payable || !invoice.qr_error;
     }
     $('invoice-title').textContent=invoice.number || invoice.data.patient_name || 'Nouvelle facture';
-    $('invoice-document-meta').textContent=issued?'Émise le '+invoice.invoice_date+' · Échéance '+invoice.due_date:'Brouillon';
+    $('invoice-document-meta').textContent=issued?'Émise le '+invoice.invoice_date+
+      (invoice.data.patient_cents ? ' · Échéance '+invoice.due_date : ' · Gratuit pour le patient'):'Brouillon';
     $('invoice-fields').disabled=issued;
     $('invoice-save').hidden=issued;$('invoice-issue').hidden=issued;
     $('invoice-mail-panel').hidden=!issued;$('invoice-payment-panel').hidden=!issued;
     $('invoice-settings-note').hidden=issued || !missingSettings.length;
-    form.hidden=issued;$('invoice-step-tabs').hidden=issued;$('invoice-issued-summary').hidden=!issued;
+    form.hidden=issued;if(stepTabs)stepTabs.hidden=issued;$('invoice-issued-summary').hidden=!issued;
     $('invoice-summary-name').textContent=invoice.data.patient_name;
     $('invoice-summary-amount').textContent=currency(invoice.data.patient_cents);
     $('invoice-summary-exam').textContent=invoice.data.examination;
@@ -79,7 +157,7 @@
     if($('invoice-open-pdf'))$('invoice-open-pdf').href=invoice.pdf_url;
     amounts();
   }
-  async function open(id,focus) {
+  async function open(id,focus,patientButton=null) {
     if(busy)return;
     const result=await request(base+'/'+encodeURIComponent(id));
     invoice=result.invoice;gmailReady=result.gmail_ready;missingSettings=result.missing||[];attempt=null;currentStep='patient';
@@ -92,25 +170,63 @@
     if(correctionForm){
       correctionForm.reset();
       correctionForm.elements.patient_amount.value=(invoice.data.patient_cents/100).toFixed(2);
+      paintPresets(correctionForm.elements.patient_amount);
     }
     receipt.elements.recipient.value=invoice.last_recipient||invoice.data.patient_email||'';
     for(const [name,value] of Object.entries(invoice.data))if(form.elements.namedItem(name))form.elements.namedItem(name).value=value??'';
+    if(form.elements.patient_first_name && !invoice.data.patient_first_name){
+      const [first, ...last]=invoice.data.patient_name.trim().split(/\s+/);
+      form.elements.patient_first_name.value=first;
+      form.elements.patient_last_name.value=last.join(' ');
+    }
+    if(invoice.state==='draft'){
+      for(const field of ['doctor_name','doctor_inami']){
+        if(!form.elements[field].value)form.elements[field].value=invoice.issuer[field] || '';
+      }
+    }
     for(const name of ['patient','insurance']){form.elements[name+'_amount'].value=(invoice.data[name+'_cents']/100).toFixed(2);}
+    paintPresets(form.elements.patient_amount);
     $('invoice-mail-form').reset();$('invoice-mail-form').elements.recipient.value=invoice.last_recipient || invoice.data.patient_email || '';
     $('invoice-pdf-actions').hidden=true;preview.hidden=true;preview.removeAttribute('src');$('invoice-preview-empty').hidden=false;
     $('invoice-unsaved').hidden=true;dirty=false;feedback('');state();
+    if (patientButton) {
+      deskPane.dataset.invoiceId=invoice.id;
+      editor.classList.add('with-report');
+      showPane('report');
+      deskPane.scrollTop=0;
+      await window.internalReporting.openPatient(patientButton);
+    }
     if(!editor.open)editor.showModal();
+    editor.scrollTop=0;
     if(invoice.state==='issued')showPdf();
+    if(patientButton) {
+      $('report-title').setAttribute('tabindex','-1');
+      $('report-title').focus({preventScroll:true});
+      return;
+    }
     if(invoice.state==='draft'){
       if(focus==='issue')selectStep('amounts',true);
       else if(focus==='perform')$('desk-perform').focus();
-      else (focus==='address'||staff?form.elements.patient_street:form.elements.patient_name).focus();
+      else (staff ? form.elements.billing_code : form.elements.patient_first_name || form.elements.patient_name).focus();
     }else{
       const panel=$(({amount:'invoice-amount-correction',payment:invoice.data.patient_cents?'invoice-payment-panel':'insurer-panel',mail:'invoice-mail-panel',review:'receipt-panel',receipt:'receipt-panel'})[focus]);
       if(panel&&!panel.hidden){panel.open=true;panel.scrollIntoView({block:'nearest'});if(focus==='amount')panel.querySelector('input').select();}
     }
   }
-  function close(force=false){if(busy)return;if(dirty&&!force){$('invoice-unsaved').hidden=false;return;}editor.close();invoice=null;dirty=false;preview.removeAttribute('src');if(listChanged && document.body.classList.contains('invoice-page')){listChanged=false;refreshList();}}
+  function close(force=false){
+    if(busy)return;
+    if(dirty&&!force){
+      showPane('invoice');
+      $('invoice-unsaved').hidden=false;
+      if(deskPane)deskPane.scrollTop=0;
+      return;
+    }
+    if(editor.classList.contains('with-report') && !window.internalReporting.close())return;
+    editor.close();
+    editor.classList.remove('with-report');
+    invoice=null;dirty=false;preview.removeAttribute('src');
+    if(listChanged && document.body.classList.contains('invoice-page')){listChanged=false;refreshList();}
+  }
   async function refreshList(url=location.href,replaceUrl=false,notice=''){
     const workspace=$('invoice-list-workspace');if(!workspace)return;
     listController?.abort();listController=new AbortController();const version=++listVersion;
@@ -138,14 +254,21 @@
     const result=await request(base+'/'+invoice.id,data);invoice=result.invoice;form.elements.reason.value='';dirty=false;listChanged=true;state();feedback('Brouillon enregistré.');
   }
   async function run(action){if(busy)return;busy=true;editor.setAttribute('aria-busy','true');editor.querySelector('[data-invoice-close]').disabled=true;editor.querySelector('.invoice-editor-grid').inert=true;for(const id of ['invoice-save','invoice-issue','invoice-preview-button'])$(id).disabled=true;
-    try{await action();}catch(error){feedback(error.message,true);}finally{busy=false;editor.removeAttribute('aria-busy');editor.querySelector('[data-invoice-close]').disabled=false;editor.querySelector('.invoice-editor-grid').inert=false;for(const id of ['invoice-save','invoice-issue','invoice-preview-button'])$(id).disabled=false;}
+    if(deskPane)$('report-billing').inert=true;
+    try{await action();}catch(error){feedback(error.message,true);if(deskPane)deskPane.scrollTop=0;}finally{busy=false;editor.removeAttribute('aria-busy');editor.querySelector('[data-invoice-close]').disabled=false;editor.querySelector('.invoice-editor-grid').inert=false;for(const id of ['invoice-save','invoice-issue','invoice-preview-button'])$(id).disabled=false;
+      if(deskPane)$('report-billing').inert=false;
+    }
   }
   form.addEventListener('submit',event=>{event.preventDefault();run(save);});
   preview.addEventListener('load',()=>{$('invoice-print').disabled=false;});
   function showPdf(){editor.classList.add('has-preview');editor.querySelector('.invoice-preview-column').hidden=false;$('invoice-print').disabled=true;preview.src=invoice.pdf_url+'?v='+invoice.revision;preview.hidden=false;$('invoice-preview-empty').hidden=true;$('invoice-pdf-actions').hidden=false;}
-  $('invoice-preview-button').addEventListener('click',()=>run(async()=>{if(invoice.state==='draft')await save();showPdf();}));
+  $('invoice-preview-button').addEventListener('click',()=>run(async()=>{
+    if(invoice.state==='draft')await save();
+    showPdf();
+    if(editor.classList.contains('with-report'))preview.scrollIntoView({block:'center'});
+  }));
   $('invoice-print').addEventListener('click',()=>{try{preview.contentWindow.focus();preview.contentWindow.print();}catch(error){window.open(invoice.pdf_url,'_blank','noopener');}});
-  $('invoice-issue').addEventListener('click',()=>{const invalid=form.querySelector('input:invalid,select:invalid,textarea:invalid');if(invalid){selectStep(invalid.closest('[data-invoice-step]').dataset.invoiceStep);const disclosure=invalid.closest('details');if(disclosure)disclosure.open=true;invalid.reportValidity();return;}run(async()=>{
+  $('invoice-issue').addEventListener('click',()=>{const invalid=form.querySelector('input:invalid,select:invalid,textarea:invalid');if(invalid){if(stepTabs)selectStep(invalid.closest('[data-invoice-step]').dataset.invoiceStep);const disclosure=invalid.closest('details');if(disclosure)disclosure.open=true;invalid.reportValidity();return;}run(async()=>{
     await save();
     if($('desk-perform')&&!invoice.data.performed){
       if(!confirm('Confirmez-vous que cet examen a été réalisé ?'))return;
@@ -307,7 +430,7 @@
       const result=await request(base,body(fields));listChanged=true;
       searchSheet?.close();
       if(!$('report-modal')?.hidden)$('report-close')?.click();
-      await open(result.invoice.id,create.dataset.focus);
+      await open(result.invoice.id,create.dataset.focus,create.hasAttribute('data-desk-workspace') ? create : null);
     }catch(error){if(editor.open)feedback(error.message,true);else{let box=$('invoice-list-feedback')||$('availability-feedback');if(box){box.hidden=false;box.textContent=error.message;}}}
     finally{clicked.disabled=false;opening=false;}
   });
@@ -315,7 +438,7 @@
   const patientSearch=$('invoice-patient-search-form');
   if($('desk-schedule')){
     const sync=()=>{
-      if(document.hidden||document.querySelector('dialog[open], .desk-close details[open]')||
+      if(document.hidden||document.querySelector('dialog[open], .desk-close details[open], #report-modal:not([hidden])')||
          $('invoice-list-workspace').contains(document.activeElement))return;
       refreshList();
     };
@@ -323,6 +446,14 @@
     document.addEventListener('visibilitychange',sync);
   }
   if(patientSearch){
+    const handoff = location.hash.match(/^#invoice=([0-9a-f-]{36})$/);
+    if (handoff) {
+      history.replaceState(null, '', location.pathname + location.search);
+      opening = true;
+      open(handoff[1], 'issue').catch(error => {
+        $('invoice-list-feedback').textContent = error.message;
+      }).finally(() => { opening = false; });
+    }
     const workspace = $('invoice-list-workspace');
     let settling = false;
     workspace.addEventListener('click', async event => {

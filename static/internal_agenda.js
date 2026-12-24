@@ -28,6 +28,7 @@
     } finally { clearTimeout(timer); }
   }
   window.internalAgenda = {request};
+  if (!script.dataset.dayEndpoint) return; // Accueil only needs the shared dossier request helper.
   const bookingModeForm = document.getElementById('public-booking-mode');
   bookingModeForm?.addEventListener('submit', async event => {
     event.preventDefault();

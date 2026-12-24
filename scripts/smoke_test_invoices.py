@@ -348,6 +348,80 @@ try:
  assert 'Rectification du montant' in history['entries'][0]['message']
  assert owner.get(history['versions'][0]['url']).data==original
  assert staff.get(history['versions'][0]['url']).status_code==403
+ # Only a clinician can open reports from reception and pass a patient share.
+ assert 'report-modal' not in page.text and 'data-report-patient' not in page.text
+ clinician=owner.get(desk+'?date=2026-11-14').text
+ assert 'id="report-billing"' in clinician and 'data-report-patient' in clinician
+ assert '<select name="radiologist">' in clinician
+ assert 'Compléter l’adresse' not in clinician
+ for html in (clinician,owner.get(base).text,page.text):
+  assert 'id="invoice-step-tabs"' not in html and 'id="invoice-next"' not in html
+  editor=html.split('<form id="invoice-form"',1)[1].split('</form>',1)[0]
+  for field in ('patient_first_name','patient_last_name','billing_code','patient_amount'):
+   assert f'name="{field}"' in editor
+  for field in ('patient_street','patient_city','patient_postcode','patient_country','patient_email'):
+   assert f'name="{field}"' not in editor
+ assert 'data-patient-amount="19.23"' in clinician and 'data-patient-amount="0.00"' in clinician
+ assert 'report-billing' not in anon.get('/agenda').text
+ with app.app_context():
+  waived=Appointment(starts_at=datetime(2026,11,14,11),patient_name='Patient Gratuit',patient_email='',appointment_type='459712',inami_code='459712')
+  db.session.add(waived);db.session.commit();wid=waived.id
+ patient_url=root+'/patient?appointment_id='+str(wid)
+ assert staff.get(patient_url).status_code==403
+ def handoff():
+  billing=owner.get(patient_url).json['billing']
+  return dict(appointment_id=wid,source_key=billing['source_key'],revision=billing['revision'],invoice_id=billing.get('id',''))
+ init=handoff()
+ assert init['revision']==0
+ assert staff_post(base,**init,patient_amount='0').status_code==403
+ for invalid in ('','-1','1.005','10000,01','nan','1e2'):
+  assert post(base,**init,patient_amount=invalid).status_code==400
+ assert post(base,**dict(init,source_key='stale'),patient_amount='0').status_code==409
+ first=post(base,**init,patient_amount='0').json['invoice']
+ assert first['data']['patient_cents']==0 and first['data']['insurance_cents']==6598
+ assert post(base,**init,patient_amount='10').status_code==409
+ waived_url=base+'/'+first['id']
+ fields=dict(payload,patient_name='Patient Gratuit',insurance_amount='43.21')
+ assert post(waived_url,revision=first['revision'],**fields).status_code==200
+ for amount,cents in [('19,23',1923),('10',1000),('15.5',1550),('0,00',0)]:
+  current=handoff()
+  changed=post(base,**current,patient_amount=amount).json['invoice']
+  assert changed['id']==first['id'] and changed['data']['patient_cents']==cents
+  assert changed['data']['patient_street']==fields['patient_street'] and changed['data']['insurance_cents']==4321
+  assert post(base,**current,patient_amount='9').status_code==409
+ assert owner.get(patient_url).json['billing']['patient_cents']==0
+ assert '15,50 EUR → 0,00 EUR' in owner.get(waived_url+'/history').json['entries'][0]['message']
+ compact=dict(patient_first_name='Patient',patient_last_name='Gratuit',insurance_amount='43.21',patient_amount='0')
+ saved=post(waived_url,revision=changed['revision'],**compact).json['invoice']
+ assert saved['data']['patient_street']==fields['patient_street'] and saved['data']['patient_email']==fields['patient_email']
+ assert post(waived_url+'/issue',revision=saved['revision']).status_code==200
+ assert post(base,**handoff(),patient_amount='15').status_code==409
+ assert 'Patient Gratuit' not in owner.get(base+'?status=outstanding&fragment=1').json['html']
+ assert owner.get(waived_url+'/qr').status_code==409
+ free_pdf=PdfReader(io.BytesIO(owner.get(waived_url+'/pdf').data)).pages[0]
+ free_text=free_pdf.extract_text()
+ assert '0,00 EUR' in free_text and 'Aucun paiement' in free_text and not free_pdf.images
+ assert 'IBAN' not in free_text and 'Échéance' not in free_text
+ with patch('app.send_gmail_invoice',side_effect=send):
+  assert post(waived_url+'/email',**dict(mail,delivery_token=str(uuid.uuid4()))).status_code==200
+  assert sent[-1]['no_payment'] is True
+ print('PASS: report to invoice handoff, waived fees, amount history and conflicting edits.')
+ with app.app_context():
+  visit=Appointment(starts_at=datetime(2026,11,13,10),patient_name='Anne Marie De Test',patient_email='',appointment_type='459712',inami_code='459712')
+  db.session.add(visit);db.session.commit();vid=visit.id
+ report_defaults=owner.get(root+'/report?appointment_id='+str(vid)).json
+ assert report_defaults['appointment_date']=='2026-11-13'
+ assert report_defaults['radiologists']==[owner.get(base+'/settings').json['settings']['doctor_name']]
+ fresh=post(base,appointment_id=vid).json['invoice']
+ compact_url=base+'/'+fresh['id']
+ compact=dict(compact,patient_first_name='Anne Marie',patient_last_name='De Test',national_number='01.23.45-678.90',insurance_status='normal')
+ saved=post(compact_url,revision=fresh['revision'],**compact).json['invoice']
+ assert saved['data']['patient_name']=='Anne Marie De Test' and saved['data']['patient_first_name']=='Anne Marie'
+ assert saved['data']['national_number']=='01234567890' and not saved['data']['patient_street']
+ assert post(compact_url+'/issue',revision=saved['revision']).status_code==200
+ pdf_text=PdfReader(io.BytesIO(owner.get(compact_url+'/pdf').data)).pages[0].extract_text()
+ assert 'Anne Marie De Test' in pdf_text and 'Belgique' not in pdf_text and '01234567890' not in pdf_text
+ print('PASS: one-page invoice without contact details, compound names, report defaults.')
  assert post(access,action='disable').status_code==200
  assert staff.get(desk).location.endswith('/login')
  print('PASS: Accueil, restricted account activation and revocation, delegated receipt, payment corrections, history, performed exams and desk bookings.')

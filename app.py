@@ -58,7 +58,7 @@ from appointment_moves import register_appointment_moves
 from appointment_trash import register_appointment_trash
 import reception
 from models import ReceptionGrant, BillingEvent, InvoiceDocumentArchive
-from internal_invoices import register_internal_invoices
+from internal_invoices import register_internal_invoices, report_billing, report_radiologists
 from patient_confirmations import queue_move_confirmation, queue_patient_confirmation, confirmation_sender
 from patient_cancellations import register_patient_cancellations
 from booking_alerts import (
@@ -686,7 +686,7 @@ def inject_language_helpers():
         "appointment_phone_uri": APPOINTMENT_PHONE_URI,
         "booking_start_date": BOOKING_START_DATE,
         "agenda_app_asset_version": os.stat(os.path.join(app.static_folder, 'agenda_app.css')).st_mtime_ns,
-        "invoice_asset_version": max(os.stat(os.path.join(app.static_folder,name)).st_mtime_ns for name in ('internal_invoices.js','internal_invoices.css','desk.css','desk.js')),
+        "invoice_asset_version": max(os.stat(os.path.join(app.static_folder,name)).st_mtime_ns for name in ('internal_invoices.js','internal_invoices.css','desk.css','desk.js','internal_reporting.js','internal_agenda.js','internal_billing.js')),
     }
 
 
@@ -5017,6 +5017,7 @@ def admin_patient_details():
             db.session.rollback()
             return jsonify(error="Identifiant non enregistré. Réessayez sans fermer le dossier."), 503
     return jsonify(ok=True, national_number=details.national_number if details else "",
+                   billing=report_billing(key) if AGENDA_ONLY and request.method == 'GET' else None,
                    billing_code=details.billing_code if details else "",
                    prescription=private_prescription_links(record))
 
@@ -5083,7 +5084,9 @@ def admin_saved_radiology_report():
         request.form if request.method == "POST" else request.args)
     report = AppointmentReport.query.filter_by(context_key=key).first()
     if request.method == "GET":
-        return jsonify(email_enabled=bool(active_gmail_connection()) or report_mail_configured(), report=None if report is None else {
+        return jsonify(appointment_date=starts_at.date().isoformat(),
+            radiologists=report_radiologists() if AGENDA_ONLY else [],
+            email_enabled=bool(active_gmail_connection()) or report_mail_configured(), report=None if report is None else {
             "report_text": report.report_text, "report_date": report.report_date.isoformat(),
             "radiologist": report.radiologist, "revision": report.revision,
             "updated_at": report.updated_at.isoformat() + "Z"})

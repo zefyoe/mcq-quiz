@@ -5,7 +5,7 @@
   data-prescription-endpoint="{{ url_for('admin_patient_prescription') }}"
   data-email-endpoint="{{ url_for('admin_email_radiology_report') }}">
   <header class="report-drawer-header">
-    <div><p class="appointment-eyebrow">DOSSIER PATIENT · INTERNE</p><h2 id="report-title">Dossier patient</h2></div>
+    <div><p class="appointment-eyebrow">{{ 'COMPTE RENDU' if split_desk else 'DOSSIER PATIENT · INTERNE' }}</p><h2 id="report-title">Dossier patient</h2></div>
     <button type="button" id="report-close" aria-label="Fermer le dossier">×</button>
   </header>
   <div class="report-drawer-content">
@@ -14,15 +14,17 @@
       <button type="button" id="patient-request-tab">Scanner / importer la demande</button>
       <button type="button" id="patient-report-tab">Créer un compte rendu</button>
     </nav>
-    <button type="button" class="invoice-create-button" data-invoice-current-patient>Créer une facture</button>
+    {% if not agenda_only %}<button type="button" class="invoice-create-button" data-invoice-current-patient>Créer une facture</button>{% endif %}
     <p id="report-save-status" role="status" aria-live="polite"></p>
     <p id="report-error" role="alert"></p>
     <button type="button" id="report-retry" hidden>Réessayer le chargement</button>
+    {% if split_desk %}<details id="desk-patient-details"><summary>N° de dossier et code INAMI</summary>{% endif %}
     <form id="patient-details-form" class="patient-identifier-form" autocomplete="off">
       <label>N° dossier · registre national<input name="national_number" inputmode="numeric" maxlength="15" placeholder="11 chiffres"></label>
       {% from '_internal_billing_picker.html' import billing_picker %}{{ billing_picker() }}
       <button type="submit">Enregistrer le dossier et le code</button><span id="patient-details-status" role="status"></span>
     </form>
+    {% if split_desk %}</details>{% endif %}
     <section id="patient-request" hidden aria-label="Demande d’examen">
       <h3>Demande d’examen</h3>
       <form id="patient-request-form" class="request-upload-form" enctype="multipart/form-data">
@@ -51,7 +53,11 @@
         <input type="hidden" name="revision" value="0">
         <div class="report-fields-row">
           <label>Date du compte rendu<input type="date" name="report_date" value="{{ today.isoformat() }}" required></label>
+          {% if agenda_only %}
+          <label>Radiologue<select name="radiologist"></select></label>
+          {% else %}
           <label>Radiologue (facultatif)<input name="radiologist" maxlength="255" placeholder="Dr …"></label>
+          {% endif %}
         </div>
         <label>Compte rendu<textarea name="report_text" rows="16" maxlength="50000" required spellcheck="true" lang="fr" placeholder="Collez ou rédigez votre compte rendu ici…"></textarea></label>
         <div class="report-actions report-editor-actions"><button type="button" id="report-save">Enregistrer</button><button type="submit">PDF / imprimer</button><button type="button" id="report-cancel-edit">Revenir au compte rendu enregistré</button></div>
@@ -73,6 +79,19 @@
         </form>
         <p id="report-email-status" role="status"></p>
       </details>
+      {% if agenda_only and not secretary %}
+      {% from '_patient_amount.html' import amount_presets %}
+      <form id="report-billing" action="{{ url_for('admin_invoice_list') }}" method="post" autocomplete="off" hidden>
+        <h3>Facturation</h3>
+        <label>Montant (€)
+          <input name="patient_amount" inputmode="decimal" placeholder="Montant libre" required
+                 maxlength="8" pattern="[0-9]{1,5}([.,][0-9]{1,2})?" title="Montant en euros, deux décimales maximum">
+        </label>
+        {{ amount_presets() }}
+        <p id="report-billing-status" role="status"></p>
+        <button type="submit">Vers facturation <span aria-hidden="true">→</span></button>
+      </form>
+      {% endif %}
     </section>
     <footer class="patient-navigation"><button type="button" id="patient-previous">← Patient précédent</button><button type="button" id="patient-next">Patient suivant →</button></footer>
   </div>
